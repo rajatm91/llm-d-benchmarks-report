@@ -100,7 +100,7 @@ gcloud storage buckets add-iam-policy-binding gs://models_registry --role=roles/
 The garuda repo stores weights in GCS; this pipeline only reads them. The folder is the HF id, lowercased, `/` → `__`, other punctuation → `_`:
 
 ```bash
-gcloud storage ls gs://models_registry/qwen__qwen3_32b/config.json
+gcloud storage ls gs://models_registry/qwen__qwen3-32b/config.json
 ```
 
 If it is missing, have garuda store the model first.

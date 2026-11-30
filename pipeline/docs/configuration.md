@@ -54,7 +54,7 @@ Rule of thumb: use a **profile field** when one exists, a **component** when ups
 | Change one router chart value | `router.set` | `router.epp.replicas=2` |
 | Longer request timeout | `gateway.timeoutSec` | `900` |
 | Share a Gateway with other models | `gateway.baseModel` + IPP | [guide 06](guides/06-multi-model-gateway.md) |
-| New weights for the same model | `weights.gcsUri` (new folder) | `gs://models_registry/qwen__qwen3_8_27b_v2` |
+| New weights for the same model | `weights.gcsUri` (new folder) | `gs://models_registry/qwen__qwen3.8-27b-v2` |
 | Name too long | `modelAlias` | `modelAlias: llama33-70b` |
 | Another cluster / namespace / registry | env file | [3](#3-environment-settings) |
 | Metrics in Cloud Monitoring | `MONITORING=gmp` | [3](#3-environment-settings) |
@@ -158,7 +158,7 @@ waitTimeout: 60m
 
 | Field | Required | Default | What and when |
 | --- | --- | --- | --- |
-| `model` | yes | | HF id. Clients send it as `model`; it also picks the GCS folder (`google/gemma-4-31B-it` → `google__gemma_4_31b_it`) and replaces the overlay's reference model everywhere. |
+| `model` | yes | | HF id. Clients send it as `model`; it also picks the GCS folder (`google/gemma-4-31B-it` → `google__gemma-4-31b-it`) and replaces the overlay's reference model everywhere. |
 | `strategy` | yes | | Free-text tag in the name (`baseline`, `pd`, `g4`). Use a different value for each deployment of the same model, e.g. `baseline` and `baseline-specdec`. |
 | `modelAlias` | | last part of `model` | When `<model>-<strategy>-<engine>` is over 40 characters. |
 | `llmdRef` | | `LLMD_REF` in `lib/profile.sh` | Pin an llm-d commit (e.g. the `v1.0.0` tag's) for reproducible deploys. Pin `router.chartVersion` and the EPP image tag with it. |
