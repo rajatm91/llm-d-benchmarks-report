@@ -23,7 +23,8 @@ router:
     - router.epp.image.tag=v1.0.0
 gateway:
   provider: gke                           # renders HealthCheckPolicy + GCPBackendPolicy (else every request 503s)
-  name: llm-d-gemma-gateway               # same Gateway as gemma-4-31b-pd-tiered-g4-gke: delete that one first
-                                          # (preflight refuses a second "/" route on one Gateway)
+  name: llm-d-gemma-g4-384-gateway        # its own Gateway, so it runs alongside gemma-4-31b-pd-tiered-g4-gke
+                                          # (two catch-all "/" routes on one Gateway conflict). Create it once:
+                                          # guide 07's gemma-gateway.yaml with this metadata.name
   # no namespace: the Gateway lives in the deployment's NAMESPACE (env file), e.g. kserve-poc
   timeoutSec: 900                         # load balancer backend timeout (chart default 300s) for long generations
