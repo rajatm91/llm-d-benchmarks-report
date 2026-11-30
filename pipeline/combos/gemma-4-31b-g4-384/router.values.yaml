@@ -1,0 +1,24 @@
+## Router values for profiles/gemma-4-31b-g4-384-gke.yaml: the optimized-baseline plugin graph with
+## peakPrefillThroughput set for Gemma 4 31B on RTX PRO 6000 (docs/fine-tuning.md).
+## Layer AFTER guides/optimized-baseline/router/optimized-baseline.values.yaml (this replaces its plugins file).
+router:
+  epp:
+    pluginsCustomConfig:
+      optimized-baseline-plugins.yaml: |
+        apiVersion: llm-d.ai/v1
+        kind: EndpointPickerConfig
+        plugins:
+        - type: approx-prefix-cache-producer
+        - type: inflight-load-producer
+        - type: prefix-cache-affinity-filter
+          parameters:
+            # Borrowed from combos/gemma-4-31b-g4 (calibrate.sh 2026-11-21: Gemma 4 31B-it BF16,
+            # RTX PRO 6000, TP=1, CHUNK_SIZE 8192, prefill pod). Valid here only if this deployment's
+            # max_num_batched_tokens is also 8192; re-measure through the EPP and replace.
+            peakPrefillThroughput: 5287
+        - type: token-load-scorer
+        schedulingProfiles:
+        - name: default
+          plugins:
+          - pluginRef: prefix-cache-affinity-filter
+          - pluginRef: token-load-scorer
