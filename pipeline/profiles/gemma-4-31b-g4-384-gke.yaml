@@ -19,6 +19,7 @@ router:
   chartVersion: v1.0.0
   values:
     - guides/optimized-baseline/router/optimized-baseline.values.yaml
+    - combos/gemma-4-31b-g4-384/router.values.yaml   # peakPrefillThroughput 5287 (borrowed; see file)
   set:
     - router.epp.image.tag=v1.0.0
 gateway:
