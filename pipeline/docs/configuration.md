@@ -100,7 +100,7 @@ The file's values win over the shell. Only the names below are allowed: a typo (
 
 | Variable | Default | Set it when |
 | --- | --- | --- |
-| `MONITORING` | unset | `gmp`: create GKE Managed Prometheus `PodMonitoring` for vLLM (`<name>-modelserver`, every vLLM port) and the EPP (`<name>-epp`). Preflight checks the CRD. Every deployment (with or without `gmp`) runs the EPP with `--metrics-endpoint-auth=false`, so no token objects. |
+| `MONITORING` | unset | `gmp`: create GKE Managed Prometheus `PodMonitoring` for vLLM (`<name>-modelserver`, every vLLM port) and the EPP (`<name>-epp`). The EPP runs with `--metrics-endpoint-auth=false`, so no token objects. Preflight checks the CRD. |
 | `MONITORING_INTERVAL` | `15s` | You want another scrape interval. |
 
 ### Bundling (`bundle.sh`, `install-lws.sh`)
