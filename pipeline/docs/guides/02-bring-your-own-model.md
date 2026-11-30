@@ -30,14 +30,14 @@ Gemma 4 31B in BF16 is about 62.5 GB, so on H100-80GB it needs TP=2.
 **Step 1. Check the weights.**
 
 ```bash
-gcloud storage ls gs://models_registry/google__gemma_4_31b_it/config.json
+gcloud storage ls gs://models_registry/google__gemma-4-31b-it/config.json
 ```
 
 **Step 2. The profile.**
 
 ```yaml
 # profile: profiles/gemma-4-31b-baseline-agentgateway.yaml
-model: google/gemma-4-31B-it              # weights at gs://models_registry/google__gemma_4_31b_it/
+model: google/gemma-4-31B-it              # weights at gs://models_registry/google__gemma-4-31b-it/
 strategy: baseline                        # → name gemma-4-31b-it-baseline-vllm
 modelserver:
   overlay: guides/optimized-baseline/modelserver/gpu/vllm/base
@@ -99,13 +99,13 @@ gateway:
 
 ### 3b. A separate draft model
 
-A small model with the same tokenizer drafts for the big one. Its weights come from GCS too (`Qwen/Qwen3-0.6B` → `gs://models_registry/qwen__qwen3_0_6b`), fetched by the same init container.
+A small model with the same tokenizer drafts for the big one. Its weights come from GCS too (`Qwen/Qwen3-0.6B` → `gs://models_registry/qwen__qwen3-0.6b`), fetched by the same init container.
 
 ```yaml
 # profile: profiles/baseline-specdec-agentgateway.yaml
 model: Qwen/Qwen3-32B
 strategy: baseline-specdec                # different strategy → different name from plain baseline
-draftModel: Qwen/Qwen3-0.6B               # same tokenizer; fetched from gs://models_registry/qwen__qwen3_0_6b/
+draftModel: Qwen/Qwen3-0.6B               # same tokenizer; fetched from gs://models_registry/qwen__qwen3-0.6b/
 speculativeConfig:                        # optional; "model" is filled in from draftModel
   num_speculative_tokens: 5
 modelserver:
@@ -132,7 +132,7 @@ A `g4-standard-48` has **one** NVIDIA RTX PRO 6000 (96 GB). Gemma 4 31B in BF16 
 
 ```yaml
 # profile: profiles/gemma-4-31b-g4-agentgateway.yaml
-model: google/gemma-4-31B-it              # gs://models_registry/google__gemma_4_31b_it
+model: google/gemma-4-31B-it              # gs://models_registry/google__gemma-4-31b-it
 strategy: g4                              # → name gemma-4-31b-it-g4-vllm
 modelserver:
   overlay: guides/optimized-baseline/modelserver/gpu/vllm/base

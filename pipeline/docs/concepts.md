@@ -88,10 +88,10 @@ This repo never downloads or uploads weights. The garuda repo stores them in GCS
 
 ```
 gs://models_registry/<folder>/          config.json, *.safetensors, tokenizer files at the top
-<folder> = HF id lowercased, "/" → "__", every other non-alphanumeric → "_"
-  google/gemma-4-31B-it  → gs://models_registry/google__gemma_4_31b_it
-  Qwen/Qwen3.8-27B       → gs://models_registry/qwen__qwen3_8_27b
-  zai-org/GLM-5.2-FP8    → gs://models_registry/zai_org__glm_5_2_fp8
+<folder> = HF id lowercased, "/" → "__" (hyphens and dots kept)
+  google/gemma-4-31B-it  → gs://models_registry/google__gemma-4-31b-it
+  Qwen/Qwen3.8-27B       → gs://models_registry/qwen__qwen3.8-27b
+  zai-org/GLM-5.2-FP8    → gs://models_registry/zai-org__glm-5.2-fp8
 ```
 
 The render adds a `fetch-model` init container to every vLLM pod:

@@ -7,8 +7,8 @@ fail() { echo "FAIL [$1]: $2" >&2; exit 1; }
 SA=${SERVICE_ACCOUNT:-llm-d-modelserver}
 export MODEL_BUCKET=${MODEL_BUCKET:-gs://llm-d-test-models}   # weights always come from GCS (garuda layout)
 # garuda folder naming, spelled out independently of deploy.sh's implementation
-folder() { python3 -c 'import re,sys; o,n=sys.argv[1].lower().split("/",1); print(re.sub(r"[^a-z0-9_]+","_",o)+"__"+re.sub(r"[^a-z0-9_]+","_",n))' "$1"; }
-[[ $(folder google/gemma-4-31B-it) == google__gemma_4_31b_it ]] || fail layout "folder() disagrees with garuda's documented example"
+folder() { python3 -c 'import sys; print(sys.argv[1].lower().replace("/","__",1))' "$1"; }
+[[ $(folder google/gemma-4-31B-it) == google__gemma-4-31b-it ]] || fail layout "folder() disagrees with garuda's documented example"
 WORKLOADS='.kind == "Deployment" or .kind == "LeaderWorkerSet" or .kind == "DisaggregatedSet"'
 POD_LABELS='.. | select(tag == "!!map" and has("metadata") and (.spec | tag) == "!!map" and (.spec | has("containers"))) | .metadata.labels'
 CMD='((.command // []) + (.args // [])) | join(" ")'                 # a container's command line

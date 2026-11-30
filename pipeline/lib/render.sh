@@ -151,8 +151,8 @@ add_weights_fetch() {
   [[ -z $DRAFT_MODEL ]] || models+=$'\n'"models--${DRAFT_MODEL//\//--} $draft_uri"
   MODELS=$models HP=$MODEL_CACHE_PATH IMG=$DOWNLOADER_IMAGE FETCH=$(<"$LIB/fetch-model.sh") yq_edit fetch-model "$MS"
 }
-# garuda's folder name for an HF id: google/gemma-4-31B-it -> google__gemma_4_31b_it
-gcs_folder() { tr '[:upper:]' '[:lower:]' <<<"$1" | sed -E 's#/#__#; s/[^a-z0-9_]+/_/g'; }
+# garuda's folder name for an HF id: google/gemma-4-31B-it -> google__gemma-4-31b-it
+gcs_folder() { tr '[:upper:]' '[:lower:]' <<<"$1" | sed 's#/#__#'; }
 
 # llm-d router chart + base values + router.values + the pool/gateway settings + router.set
 render_router() {

@@ -3,7 +3,7 @@
 #   Per pod (base overlay): requests 8 CPU / 96Gi, limits 16 CPU / 128Gi -> x8 = 64 CPU / 768-1024Gi,
 #   inside the node's 384 vCPU / 1,440 GB.
 #   Rollouts: all 8 GPUs are busy, so surge pods stay Pending until old ones stop (default 25% maxUnavailable).
-# Weights: gs://models_registry/google__gemma_4_31b_it (stored by garuda).
+# Weights: gs://models_registry/google__gemma-4-31b-it (stored by garuda).
 model: google/gemma-4-31B-it
 strategy: g4-384                          # -> name gemma-4-31b-it-g4-384-vllm
 llmdRef: 378b42d18dabe0b9c4ced4e6f3670d93b52db08e   # llm-d/llm-d tag v1.0.0

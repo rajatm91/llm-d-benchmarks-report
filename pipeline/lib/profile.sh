@@ -30,7 +30,7 @@ MONITORING=${MONITORING:-}                              # "" | gmp: PodMonitorin
 MONITORING_INTERVAL=${MONITORING_INTERVAL:-15s}
 [[ -z $MONITORING || $MONITORING == gmp ]] || die "MONITORING must be empty or gmp, got '$MONITORING'"
 # Weights are already in GCS (stored by the garuda repo), one folder per model:
-#   google/gemma-4-31B-it -> gs://models_registry/google__gemma_4_31b_it
+#   google/gemma-4-31B-it -> gs://models_registry/google__gemma-4-31b-it
 MODEL_BUCKET=${MODEL_BUCKET:-gs://models_registry}
 MODEL_CACHE_PATH=${MODEL_CACHE_PATH:-/mnt/stateful_partition/kube-ephemeral-ssd/llm-d-models}  # hostPath (GKE local SSD)
 DOWNLOADER_IMAGE=${DOWNLOADER_IMAGE:-gcr.io/google.com/cloudsdktool/google-cloud-cli:slim}

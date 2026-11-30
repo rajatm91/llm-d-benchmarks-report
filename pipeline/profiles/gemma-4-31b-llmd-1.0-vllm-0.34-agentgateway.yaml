@@ -3,7 +3,7 @@
 #                The v1.0.0 chart still defaults the EPP image to :main, so it is pinned below.
 #   vLLM 0.34  = modelserver.image; llm-d 1.0's own base image is v0.31.0.
 # Sized for 5 x g4-standard-48 (1 NVIDIA RTX PRO 6000, 96 GB, per node): whole model on one GPU,
-# one replica per node. Weights: gs://models_registry/google__gemma_4_31b_it (stored by garuda).
+# one replica per node. Weights: gs://models_registry/google__gemma-4-31b-it (stored by garuda).
 model: google/gemma-4-31B-it
 strategy: llmd1                           # -> name gemma-4-31b-it-llmd1-vllm
 llmdRef: 378b42d18dabe0b9c4ced4e6f3670d93b52db08e   # llm-d/llm-d tag v1.0.0

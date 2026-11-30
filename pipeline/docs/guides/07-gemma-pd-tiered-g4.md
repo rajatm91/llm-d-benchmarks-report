@@ -77,7 +77,7 @@ for f in .build/gemma-4-31b-it-pd-tiered-g4-vllm/{modelserver,router}.yaml; do
 
 Air-gapped, LWS has one more image: `registry.k8s.io/lws/lws:v1.0.0`. `LWS_CHART=1 ./bundle.sh` locks it and bundles the chart; map `registry.k8s.io` in `IMAGE_REMOTES` (a remote repo with custom upstream `https://registry.k8s.io`) or copy it per the mirror list, then install with `./install-lws.sh` ([4](#4-bundle-the-images-connected-machine)). The GKE Gateway is Google-managed, nothing to mirror.
 
-The model weights are not an image: `fetch-model` copies `gs://models_registry/google__gemma_4_31b_it/` (~63 GB) to each node's local SSD.
+The model weights are not an image: `fetch-model` copies `gs://models_registry/google__gemma-4-31b-it/` (~63 GB) to each node's local SSD.
 
 ### 1.3 Check the cluster
 
@@ -93,7 +93,7 @@ kubectl get gatewayclass gke-l7-rilb                   # or gke-l7-regional-exte
 kubectl -n lws-system get deploy                       # LWS >= v0.11.1
 kubectl -n <NAMESPACE> get gateway llm-d-gemma-gateway   # PROGRAMMED=True, has an ADDRESS
 kubectl -n <NAMESPACE> get sa <SERVICE_ACCOUNT>
-gcloud storage ls gs://models_registry/google__gemma_4_31b_it/ | head   # weights where the profile expects them
+gcloud storage ls gs://models_registry/google__gemma-4-31b-it/ | head   # weights where the profile expects them
 ```
 
 Expected: 3 nodes, `GPU` = 2 on each, ephemeral storage well above ~63 GB (weights are cached on local SSD once per node), all five CRDs and the GatewayClass present, Gateway programmed with an address.

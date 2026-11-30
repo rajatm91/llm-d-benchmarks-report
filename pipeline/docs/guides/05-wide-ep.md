@@ -16,7 +16,7 @@ Prerequisites: [prerequisites.md](../prerequisites.md), **LWS with `enableDisagg
 **Step 1. Check the weights** (~700 GB; every node caches them once):
 
 ```bash
-gcloud storage ls gs://models_registry/deepseek_ai__deepseek_r1_0528/config.json
+gcloud storage ls gs://models_registry/deepseek-ai__deepseek-r1-0528/config.json
 ```
 
 **Step 2. The profile.** Wide-EP needs two router values files: the guide's config and its GPU overrides.
@@ -80,7 +80,7 @@ waitTimeout: 120m                          # large models load slowly
 | `kvCache` | **Per DP rank**, since each rank is a router endpoint. Replace with the deploy's `kvCache` line for a prefill pod. |
 | no `draftModel` | GLM-5.2's overlay already runs MTP; a draft model is rejected. |
 
-Steps are the same as [1](#1-deepseek-r1-on-the-wide-ep-guide): check weights (`gs://models_registry/zai_org__glm_5_2_fp8`), `--dry-run`, `./test.sh`, deploy.
+Steps are the same as [1](#1-deepseek-r1-on-the-wide-ep-guide): check weights (`gs://models_registry/zai-org__glm-5.2-fp8`), `--dry-run`, `./test.sh`, deploy.
 
 ## 3. Verify
 
