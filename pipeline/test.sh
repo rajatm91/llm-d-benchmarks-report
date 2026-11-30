@@ -255,11 +255,14 @@ w=$(./deploy.sh profiles/wide-ep-gke.yaml --name); MONITORING=gmp ./deploy.sh pr
 [[ $(yq -N 'select(.kind == "PodMonitoring") | .spec.endpoints | map(.port) | join(" ")' ".build/$w/modelserver.yaml") == *rank7* &&
    $(yq -N 'select(.kind == "PodMonitoring") | .spec.endpoints | map(.port) | join(" ")' ".build/$w/modelserver.yaml") != *supervisor* ]] ||
   fail monitoring "wide-EP PodMonitoring should scrape every rank port, not the supervisor"
-# never mint a token for the operator's ServiceAccount: chart token-based EPP monitoring + ROUTER_SERVICE_ACCOUNT is refused
+# EPP metrics auth is always off: even the chart's token-based monitoring values render no token Secret or
+# cluster RBAC, so ROUTER_SERVICE_ACCOUNT never gets a token minted for it
 yq '.router.values += ["guides/recipes/router/features/monitoring-gke.values.yaml"]' "$P" > "$T/tokmon.yaml"
-out=$(ROUTER_SERVICE_ACCOUNT=existing-sa ./deploy.sh "$T/tokmon.yaml" --dry-run 2>&1) && fail monitoring "token Secret retargeted to ROUTER_SERVICE_ACCOUNT instead of refused"
-[[ $out == *"refusing to mint a token for existing-sa"* ]] || fail monitoring "wrong refusal: ${out##*ERROR}"
-./deploy.sh "$T/tokmon.yaml" --dry-run >/dev/null 2>&1 || fail monitoring "chart token monitoring without ROUTER_SERVICE_ACCOUNT should still render"
+ROUTER_SERVICE_ACCOUNT=existing-sa ./deploy.sh "$T/tokmon.yaml" --dry-run >/dev/null 2>&1 || fail monitoring "chart token monitoring + ROUTER_SERVICE_ACCOUNT should render"
+tm=".build/$(./deploy.sh "$T/tokmon.yaml" --name)/router.yaml"
+[[ -z $(yq 'select(.kind == "Secret" or .kind == "ClusterRole" or .kind == "ClusterRoleBinding") | .kind' "$tm") ]] ||
+  fail monitoring "chart token monitoring still renders a token Secret or cluster RBAC"
+grep -q -- '--metrics-endpoint-auth=false' "$tm" || fail monitoring "EPP should run with --metrics-endpoint-auth=false"
 echo "ok  MONITORING=gmp PodMonitoring for vLLM and EPP"
 
 # bundle.sh split: an unknown step is refused before any network access
