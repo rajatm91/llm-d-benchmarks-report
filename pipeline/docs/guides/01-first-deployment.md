@@ -97,7 +97,7 @@ gcloud storage buckets add-iam-policy-binding gs://models_registry --role=roles/
 
 ## 3. Check the weights
 
-The garuda repo stores weights in GCS; this pipeline only reads them. The folder is the HF id, lowercased, `/` → `__`, other punctuation → `_`:
+The garuda repo stores weights in GCS; this pipeline only reads them, from the folder the profile names in `weights.gcsUri`:
 
 ```bash
 gcloud storage ls gs://models_registry/qwen__qwen3-32b/config.json
@@ -118,7 +118,6 @@ cp envs/example.env envs/dev.env
 KUBECONFIG=$HOME/.kube/llm-d-dev      # a kubeconfig holding only this cluster
 NAMESPACE=llm-d
 SERVICE_ACCOUNT=llm-d-modelserver
-MODEL_BUCKET=gs://models_registry
 # no IMAGE_REGISTRY: a connected cluster pulls from public registries
 ```
 
@@ -143,6 +142,8 @@ gateway:
   provider: agentgateway
   name: llm-d-inference-gateway
   namespace: agentgateway-system
+weights:
+  gcsUri: gs://models_registry/qwen__qwen3-32b
 ```
 
 | Line | Meaning |

@@ -39,7 +39,7 @@ The deploy machine needs network access to the **cluster API only** when it has 
 | Namespace + ServiceAccount | every profile | `kubectl get sa -n llm-d llm-d-modelserver` | [7](#7-namespace-serviceaccount-and-bucket-access) |
 | SA can read the weights bucket | every profile | `fetch-model` logs | [7](#7-namespace-serviceaccount-and-bucket-access) |
 | Nodes can pull from your registry | private registry | `kubectl describe pod` | [7](#7-namespace-serviceaccount-and-bucket-access) |
-| Weights in GCS | every model | `gcloud storage ls gs://models_registry/<folder>/config.json` | garuda repo |
+| Weights in GCS | every model | `gcloud storage ls <weights.gcsUri>/config.json` | garuda repo |
 | RDMA between GPU nodes | P/D at full speed, wide-EP | — | your platform |
 | IPP | several models on one Gateway | `kubectl get deploy -n llm-d` | [8](#8-optional-add-ons) |
 | Managed Prometheus | `MONITORING=gmp` | `kubectl get crd podmonitorings.monitoring.googleapis.com` | [8](#8-optional-add-ons) |

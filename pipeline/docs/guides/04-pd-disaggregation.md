@@ -35,6 +35,8 @@ gateway:
   provider: gke
   name: llm-d-inference-gateway
   namespace: gateway-infra
+weights:
+  gcsUri: gs://models_registry/openai__gpt-oss-120b
 ```
 
 The `gke` overlay requests GPUs and RDMA NICs through DRA (A3 Ultra / A4 machines). The `base` overlay uses plain `nvidia.com/gpu` but ships no image: add the `guides/recipes/modelserver/components/images/gpu-vllm/release` component.
@@ -100,6 +102,8 @@ gateway:
   provider: agentgateway
   name: llm-d-inference-gateway
   namespace: agentgateway-system
+weights:
+  gcsUri: gs://models_registry/openai__gpt-oss-120b
 ```
 
 Order matters in `components`: `disaggregatedset-schema` first, so the combo's strategic-merge patches match roles and containers by name.

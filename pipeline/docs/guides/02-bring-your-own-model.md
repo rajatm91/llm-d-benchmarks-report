@@ -15,7 +15,7 @@ Prerequisite: [guide 01](01-first-deployment.md) works on your cluster (Gateway,
 1. **Check vLLM support.** The overlay's vLLM image must support the architecture (the default ref ships v0.31.0, which covers Gemma 4 and Qwen3.5/3.8). If not, set `modelserver.image`.
 2. **Get the model's flags** from its vLLM recipe, `https://recipes.vllm.ai/<org>/<model>`: tool-call and reasoning parsers, chat template, context length.
 3. **Size it.** Weights (BF16 ≈ 2 bytes × parameters) plus KV cache must fit in `tensorParallel` GPUs. Replicas = GPUs available ÷ `tensorParallel`.
-4. **Check the weights** are in GCS: `gcloud storage ls gs://models_registry/<folder>/config.json`.
+4. **Check the weights** are in GCS: `gcloud storage ls gs://<bucket>/<folder>/config.json`. That folder goes in `weights.gcsUri` (required).
 5. **Write the profile**, `--dry-run`, read `.build/<name>/modelserver.yaml`, `./test.sh`.
 6. **Deploy**, then confirm the vLLM startup log (`GPU KV cache size`, no argument errors).
 
@@ -51,6 +51,8 @@ gateway:
   provider: agentgateway
   name: llm-d-inference-gateway
   namespace: agentgateway-system
+weights:
+  gcsUri: gs://models_registry/google__gemma-4-31b-it
 ```
 
 **Step 3. Check the swap in the render.**
@@ -95,11 +97,13 @@ gateway:
   provider: agentgateway
   name: llm-d-inference-gateway
   namespace: agentgateway-system
+weights:
+  gcsUri: gs://models_registry/qwen__qwen3.8-27b
 ```
 
 ### 3b. A separate draft model
 
-A small model with the same tokenizer drafts for the big one. Its weights come from GCS too (`Qwen/Qwen3-0.6B` → `gs://models_registry/qwen__qwen3-0.6b`), fetched by the same init container.
+A small model with the same tokenizer drafts for the big one. Its weights come from GCS too, from `weights.draftGcsUri` (required with `draftModel`), fetched by the same init container.
 
 ```yaml
 # profile: profiles/baseline-specdec-agentgateway.yaml
@@ -117,6 +121,9 @@ gateway:
   provider: agentgateway
   name: llm-d-inference-gateway
   namespace: agentgateway-system
+weights:
+  gcsUri: gs://models_registry/qwen__qwen3-32b
+  draftGcsUri: gs://models_registry/qwen__qwen3-0.6b
 ```
 
 Notes:
@@ -149,6 +156,8 @@ gateway:
   provider: agentgateway
   name: llm-d-inference-gateway
   namespace: agentgateway-system
+weights:
+  gcsUri: gs://models_registry/google__gemma-4-31b-it
 ```
 
 Steps:
@@ -212,6 +221,8 @@ gateway:
   provider: agentgateway
   name: llm-d-inference-gateway
   namespace: agentgateway-system
+weights:
+  gcsUri: gs://models_registry/google__gemma-4-31b-it
 ```
 
 Steps:

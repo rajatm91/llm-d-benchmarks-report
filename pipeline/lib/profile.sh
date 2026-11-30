@@ -14,8 +14,8 @@ GATEWAY_TIMEOUT=""             # gateway.timeoutSec: request timeout; "" = chart
 COMPONENTS=""; PATCHES=""; ROUTER_VALUES=""; ROUTER_SET=""
 WAIT_TIMEOUT=60m
 MODEL_ALIAS=""                 # short model slug when the HF name makes NAME too long
-MODEL_GCS_URI=""               # "" = $MODEL_BUCKET/<folder of MODEL>
-DRAFT_GCS_URI=""               # "" = $MODEL_BUCKET/<folder of DRAFT_MODEL>
+MODEL_GCS_URI=""               # weights.gcsUri (required): gs:// folder with the model files at the top
+DRAFT_GCS_URI=""               # weights.draftGcsUri (required with draftModel)
 DRAFT_MODEL=""                 # HF id of a draft / EAGLE model for speculative decoding
 SPEC_CONFIG='{"num_speculative_tokens": 5}'   # vLLM --speculative-config; "model" is filled from DRAFT_MODEL
 MS_ARGS_JSON='[]'; MS_TP=""; MS_REPLICAS=""   # modelserver.args / tensorParallel / replicas
@@ -29,9 +29,6 @@ ROUTER_SERVICE_ACCOUNT=${ROUTER_SERVICE_ACCOUNT:-}      # "" = the router chart 
 MONITORING=${MONITORING:-}                              # "" | gmp: PodMonitoring for vLLM and the EPP (GKE Managed Prometheus)
 MONITORING_INTERVAL=${MONITORING_INTERVAL:-15s}
 [[ -z $MONITORING || $MONITORING == gmp ]] || die "MONITORING must be empty or gmp, got '$MONITORING'"
-# Weights are already in GCS (stored by the garuda repo), one folder per model:
-#   google/gemma-4-31B-it -> gs://models_registry/google__gemma-4-31b-it
-MODEL_BUCKET=${MODEL_BUCKET:-gs://models_registry}
 MODEL_CACHE_PATH=${MODEL_CACHE_PATH:-/mnt/stateful_partition/kube-ephemeral-ssd/llm-d-models}  # hostPath (GKE local SSD)
 DOWNLOADER_IMAGE=${DOWNLOADER_IMAGE:-gcr.io/google.com/cloudsdktool/google-cloud-cli:slim}
 SMOKE_IMAGE=${SMOKE_IMAGE:-docker.io/curlimages/curl:8.11.1}
@@ -76,6 +73,10 @@ load_profile() {
   # speculativeConfig needs either a draftModel or a self-contained method (mtp, ngram, ...)
   [[ $(yq '.speculativeConfig != null and .draftModel == null and .speculativeConfig.method == null' "$PROFILE") == false ]] ||
     die "speculativeConfig needs draftModel, or a method that brings its own drafter (e.g. method: mtp)"
+  # weights: no derived path, the profile names the GCS folder(s)
+  [[ $MODEL_GCS_URI == gs://?* ]] || die "weights.gcsUri is required: gs:// folder of $MODEL's files (got '$MODEL_GCS_URI')"
+  [[ -z $DRAFT_MODEL || $DRAFT_GCS_URI == gs://?* ]] || die "weights.draftGcsUri is required with draftModel: gs:// folder of $DRAFT_MODEL's files (got '$DRAFT_GCS_URI')"
+  [[ -n $DRAFT_MODEL || -z $DRAFT_GCS_URI ]] || die "weights.draftGcsUri is set but draftModel is not"
   SPEC_SET=$(yq '.speculativeConfig != null' "$PROFILE")
   : "${MODEL:?}" "${STRATEGY:?profile must set STRATEGY}" "${MODELSERVER_OVERLAY:?}"
 
@@ -96,9 +97,9 @@ slug() { tr '[:upper:]' '[:lower:]' <<<"$1" | sed -E 's/[^a-z0-9]+/-/g; s/^-+//;
 # print_env: the resolved settings as shell assignments (./deploy.sh <profile> --env; used by test.sh, bundle.sh)
 print_env() {
   local v
-  for v in NAME NAMESPACE SERVICE_ACCOUNT ROUTER_SERVICE_ACCOUNT MONITORING MODEL STRATEGY ENGINE DRAFT_MODEL DRAFT_GCS_URI SPEC_CONFIG MODELSERVER_OVERLAY COMPONENTS PATCHES \
+  for v in NAME NAMESPACE SERVICE_ACCOUNT ROUTER_SERVICE_ACCOUNT MONITORING MODEL STRATEGY ENGINE MODEL_GCS_URI DRAFT_MODEL DRAFT_GCS_URI SPEC_CONFIG MODELSERVER_OVERLAY COMPONENTS PATCHES \
            ROUTER_MODE ROUTER_VALUES MS_TP MS_REPLICAS MS_ARGS_JSON MS_IMAGE KV_GPU_TOKENS KV_BYTES_PER_TOKEN SPEC_SET GATEWAY_PROVIDER GATEWAY_NAME GATEWAY_NAMESPACE \
-           BASE_MODEL GATEWAY_TIMEOUT MODEL_BUCKET LLMD_REF WAIT_TIMEOUT SMOKE_IMAGE; do
+           BASE_MODEL GATEWAY_TIMEOUT LLMD_REF WAIT_TIMEOUT SMOKE_IMAGE; do
     printf '%s=%q\n' "$v" "${!v}"
   done
 }

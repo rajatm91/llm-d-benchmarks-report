@@ -25,7 +25,7 @@ for f in "$T"/*.yaml; do
       [[ $(yq -o=json -I=0 'sort_keys(..)' "$f") == "$(yq -o=json -I=0 'sort_keys(..)' "$path")" ]] ||
         { diff <(yq -o=json "sort_keys(..)" "$f") <(yq -o=json "sort_keys(..)" "$path") >&2; fail "guide sample differs from $path"; }
     fi
-    MODEL_BUCKET=gs://guide-check ./deploy.sh "$f" --dry-run >/dev/null 2>"$T/err" || { cat "$T/err" >&2; fail "sample $path does not render"; }
+    ./deploy.sh "$f" --dry-run >/dev/null 2>"$T/err" || { cat "$T/err" >&2; fail "sample $path does not render"; }
     echo "ok  profile sample $path ($(./deploy.sh "$f" --name))"
   elif [[ $head1 =~ ^#\ file:\ ([^ ]+) && -f ${BASH_REMATCH[1]} ]]; then
     path=${BASH_REMATCH[1]}

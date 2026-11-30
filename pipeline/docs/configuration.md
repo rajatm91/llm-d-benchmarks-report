@@ -83,7 +83,6 @@ The file's values win over the shell. Only the names below are allowed: a typo (
 
 | Variable | Default | Set it when |
 | --- | --- | --- |
-| `MODEL_BUCKET` | `gs://models_registry` | garuda stores weights in another bucket. |
 | `MODEL_CACHE_PATH` | `/mnt/stateful_partition/kube-ephemeral-ssd/llm-d-models` | Your nodes' local SSD is mounted elsewhere. |
 | `DOWNLOADER_IMAGE` | `gcr.io/google.com/cloudsdktool/google-cloud-cli:slim` | You want another `gcloud` image for `fetch-model`. |
 
@@ -148,8 +147,8 @@ gateway:
   baseModel: ""
   timeoutSec: <chart's 300>
 weights:
-  gcsUri: <MODEL_BUCKET>/<folder of model>
-  draftGcsUri: <MODEL_BUCKET>/<folder of draftModel>
+  gcsUri: gs://models_registry/qwen__qwen3-32b   # required
+  draftGcsUri: ""                                # required with draftModel
 llmdRef: 565373b741e90bffa27930b4669c6e1f222f6225
 waitTimeout: 60m
 ```
@@ -212,8 +211,8 @@ The pipeline always sets these, so values files cannot change them: `router.mode
 
 | Field | Default | What and when |
 | --- | --- | --- |
-| `gcsUri` | `MODEL_BUCKET/<folder of model>` | garuda used a non-standard folder, or you ship a new revision (always a **new** folder: nodes cache by path). |
-| `draftGcsUri` | `MODEL_BUCKET/<folder of draftModel>` | Same as `gcsUri`, for the `draftModel` weights. |
+| `gcsUri` | required | `gs://` folder with the model's `config.json`, weights and tokenizer at the top. New revision → **new** folder (nodes cache by path). |
+| `draftGcsUri` | required with `draftModel` | Same as `gcsUri`, for the `draftModel` weights. |
 
 ## 5. Catalog: model-server overlays
 

@@ -143,16 +143,11 @@ add_vllm_args() {
 # resolves them offline. One download per node (hostPath + flock), shared by every pod on it.
 # lib/fetch-model.sh is embedded verbatim in the pod spec: editing it restarts every model server.
 add_weights_fetch() {
-  local model_uri=${MODEL_GCS_URI:-${MODEL_BUCKET%/}/$(gcs_folder "$MODEL")} draft_uri="" u
-  [[ -z $DRAFT_MODEL ]] || draft_uri=${DRAFT_GCS_URI:-${MODEL_BUCKET%/}/$(gcs_folder "$DRAFT_MODEL")}
-  for u in $model_uri $draft_uri; do [[ $u == gs://?* ]] || die "weights URI must be gs://..., got '$u' (MODEL_BUCKET / weights.gcsUri / weights.draftGcsUri)"; done
   # one "<hf-cache-repo-dir> <gs-uri>" line per model
-  local models="models--${MODEL//\//--} $model_uri"
-  [[ -z $DRAFT_MODEL ]] || models+=$'\n'"models--${DRAFT_MODEL//\//--} $draft_uri"
+  local models="models--${MODEL//\//--} ${MODEL_GCS_URI%/}"
+  [[ -z $DRAFT_MODEL ]] || models+=$'\n'"models--${DRAFT_MODEL//\//--} ${DRAFT_GCS_URI%/}"
   MODELS=$models HP=$MODEL_CACHE_PATH IMG=$DOWNLOADER_IMAGE FETCH=$(<"$LIB/fetch-model.sh") yq_edit fetch-model "$MS"
 }
-# garuda's folder name for an HF id: google/gemma-4-31B-it -> google__gemma-4-31b-it
-gcs_folder() { tr '[:upper:]' '[:lower:]' <<<"$1" | sed 's#/#__#'; }
 
 # llm-d router chart + base values + router.values + the pool/gateway settings + router.set
 render_router() {

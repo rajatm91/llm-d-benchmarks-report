@@ -21,3 +21,6 @@ gateway:
   provider: agentgateway
   name: llm-d-inference-gateway
   namespace: agentgateway-system
+
+weights:
+  gcsUri: gs://models_registry/qwen__qwen3.8-27b

@@ -25,3 +25,6 @@ gateway:
   provider: agentgateway
   name: llm-d-inference-gateway
   namespace: agentgateway-system
+
+weights:
+  gcsUri: gs://models_registry/google__gemma-4-31b-it

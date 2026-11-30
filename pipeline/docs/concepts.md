@@ -30,7 +30,7 @@ Settings are split by what they describe, so one profile deploys unchanged to st
 | --- | --- | --- |
 | Describes | **what runs**: model, strategy, size, vLLM image and flags, llm-d version, Gateway | **where it runs**: cluster, namespace, ServiceAccount, registry, weights bucket |
 | Changes | per model deployment | per cluster |
-| Example keys | `model`, `strategy`, `modelserver.*`, `router.*`, `gateway.*` | `KUBECONFIG`, `NAMESPACE`, `IMAGE_REGISTRY`, `MODEL_BUCKET` |
+| Example keys | `model`, `strategy`, `modelserver.*`, `router.*`, `gateway.*` | `KUBECONFIG`, `NAMESPACE`, `IMAGE_REGISTRY`, `MODEL_CACHE_PATH` |
 
 Both are checked strictly: an unknown profile key or a misspelled environment name stops the run instead of silently falling back to a default. Every field is in [configuration.md](configuration.md).
 
@@ -84,14 +84,13 @@ The router chart still creates its own EPP ServiceAccount (`<name>-epp`) with th
 
 ## 5. Model weights from GCS
 
-This repo never downloads or uploads weights. The garuda repo stores them in GCS, one folder per model:
+This repo never downloads or uploads weights. The garuda repo stores them in GCS, one folder per model, and every profile names its folder. Nothing is derived from the model id:
 
-```
-gs://models_registry/<folder>/          config.json, *.safetensors, tokenizer files at the top
-<folder> = HF id lowercased, "/" → "__" (hyphens and dots kept)
-  google/gemma-4-31B-it  → gs://models_registry/google__gemma-4-31b-it
-  Qwen/Qwen3.8-27B       → gs://models_registry/qwen__qwen3.8-27b
-  zai-org/GLM-5.2-FP8    → gs://models_registry/zai-org__glm-5.2-fp8
+```yaml
+model: google/gemma-4-31B-it
+weights:
+  gcsUri: gs://models_registry/google__gemma-4-31b-it        # required: config.json, *.safetensors, tokenizer at the top
+  # draftGcsUri: gs://...                                     # required when draftModel is set
 ```
 
 The render adds a `fetch-model` init container to every vLLM pod:
