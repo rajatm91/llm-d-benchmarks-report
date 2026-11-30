@@ -100,7 +100,8 @@ needs only `kubectl`.
 benchmarks/generate.sh -e <env> <path/to/profile.yaml>
     [--run fixed|poisson|sweep|shared-prefix|replay]...   # default: all five
     [--target epp|direct]                                 # default: both
-    [--kv-tokens N] [--max-seqs N] [--endpoint URL]       # pins; see "Inputs"
+    [--kv-tokens N] [--max-seqs N] [--tpot SEC]           # pins; see "Inputs"
+    [--endpoint URL]
     [--traces gs://...]                                   # replay: use this OTel trace corpus instead of synthetic
 ```
 
@@ -127,14 +128,24 @@ there is no second profile parser:
 | `S` | max running sequences per endpoint | `--max-seqs` → overrides `maxSeqs` → `--max-num-seqs` in profile args → live vLLM log → **refuse** |
 | `P` | prefill tokens/s per endpoint | overrides `prefillTps` → `peakPrefillThroughput` in the rendered router.yaml → plugin default 15928 **with a warning** that λmax may be ~3× high (the guide default was measured on H100) |
 | `L` | context limit | `--max-model-len` in profile args |
-| `T` | decode s/token at saturation | overrides `tpot`, default **0.08** |
+| `T` | decode s/token at saturation | `--tpot` → overrides `tpot` → **live probe** → **refuse** |
 
 **P/D deployments.** Two pools, so the inputs come per pool: `R_d, K_d, S_d` from decode (it holds the in-flight
 requests) and `R_p` from prefill, with `P` per prefill endpoint. `Cmax = R_d × min(K_d/(I+O), S_d)` and
 `λmax = min(Cmax / E2E, R_p × P / I)`. `--kv-tokens`/`--max-seqs` pin the decode values; overrides can set
 `prefill:`/`decode:` separately. Live reads use the pod role label.
 
-Live reads (K, S) happen only if the env's cluster is reachable. Measured beats recorded, which is why live
+**Live probe for `T`.** No hardware constant is built in, because `T` varies several-fold across hardware and models
+(≈ 0.05 on dense Gemma 31B / RTX PRO 6000, far lower on H200 or MoE). A g4-96 default would put every
+rate-based stage far below saturation on faster hardware. The generator runs `kubectl run --rm -i` with
+`SMOKE_IMAGE` (curl, already mirrored) against the target endpoint. It sends two non-streaming completions with
+`ignore_eos`, `max_tokens` 1 and 201, three times each, and takes the median of each. Low-load
+`t = (t₂₀₁ − t₁) / 200`. The saturation value is `T = 1.8 × t`.
+`# ponytail: 1.8 is from the g4-96 runs (46 → 84 ms/token from idle to saturation); override
+tpotSaturationFactor if another stack measures differently.` This factor is the only hardware-derived
+assumption left. `capacity.json` records `"tpotSource": "probe t=0.046 ×1.8"`.
+
+Live reads (K, S, T) happen only if the env's cluster is reachable. Measured beats recorded, which is why live
 comes before the profile: `gemma-4-31b-pd-tiered-g4-gke` holds `config.json` estimates
 (`pipeline/docs/fine-tuning.md:88`), which badly understate Gemma's KV (sliding-window layers). P/D
 deployments: K and S from the prefill pod, as `--kv-cache` already reports. `capacity.json` records the source of every input
@@ -174,9 +185,10 @@ Checked against the g4-96 runs (R = 6, K ≈ 300k from running × context ÷ KV 
 | poisson/sweep | ShareGPT ~400 / ~200 | λmax ≈ 24 with S ≈ 56 | knee 24 (direct) – 28 (EPP) |
 
 ShareGPT is **S-limited**, not K-limited: running stopped at ~56/pod with KV at ~46 %. Without `S`, λmax
-comes out ~5× too high. `T` rises with context (≈ 0.07 short, ≈ 0.08–0.10 at 10k+). The 0.08 default is a
-calibration knob (overrides `tpot`), not a law. `capacity.py`'s self-check asserts these three rows within
-±30 %.
+comes out ~5× too high. `T` rises with context (≈ 0.07 short, ≈ 0.08–0.10 at 10k+ on g4-96). The probe measures
+a short context, so long-context shapes may be optimistic by about 20 %, which the 1.2× top stage covers.
+`capacity.py`'s self-check asserts these three rows within ±30 %. The g4-96 values are **test fixtures for the
+formulas**, not defaults: nothing in a generated suite comes from g4-96 except the 1.8 factor above.
 
 ## Run types
 
@@ -190,7 +202,7 @@ shape is checked against `L`.
 | poisson | `load.type: poisson`, `data.type: shareGPT` | dataset; I ≈ 400 / O ≈ 200 for the math | rate = {0.25, 0.5, 0.75, 0.9, 1.0, 1.1} × λmax, 180 s each |
 | sweep | `load.type: constant` + `load.sweep` | ShareGPT | inference-perf picks rates: `type: linear`, `num_stages: 8`, `stage_duration: 120`, `timeout: 60`. Capacity sets only client sizing and timeout. For exploration, not for comparison. |
 | shared-prefix | `load.type: poisson`, `data.type: shared_prefix` | `num_groups` = 6 × R; `system_prompt_len` such that groups × len ≤ 0.2 × R × K (cap 10,000); `question_len` 2,500; `num_prompts_per_group` 20; `output_len` 1,024 | rate = {0.25, 0.5, 0.75, 1.0, 1.25} × λmax, 180 s each |
-| replay (default: synthetic) | `load.type: concurrent`, `data.type: conversation_replay`, `seed` = suite seed | `shared_system_prompt_len` 2,000; `dynamic_system_prompt_len` normal mean 1,000 (max 2,000); `turns_per_conversation` normal 4–16, mean 10; `input_tokens_per_turn` lognormal mean 300 (max 800); `output_tokens_per_turn` lognormal mean 300 (max 600); no tool latency | `concurrency_level` (= active conversations) = {0.25, 0.5, 0.75, 1.0, 1.2} × Cmax, with I = mean context ≈ system + (mean turns / 2) × (in + out) and O = output mean. `num_conversations` = the largest stage concurrency (0.7.1 requires concurrency ≤ conversations); `num_requests` = 10 × concurrency per stage |
+| replay (default: synthetic) | `load.type: concurrent`, `data.type: conversation_replay`, `seed` = suite seed | `shared_system_prompt_len` 2,000; `dynamic_system_prompt_len` normal mean 1,000 (max 2,000); `turns_per_conversation` normal 4–16, mean 10; `input_tokens_per_turn` lognormal mean 300 (max 800); `output_tokens_per_turn` lognormal mean 300 (max 600); no tool latency | `concurrency_level` (= active conversations) = {0.25, 0.5, 0.75, 1.0, 1.2} × Cmax, with I = mean context ≈ system + (mean turns / 2) × (in + out) and O = output mean. `num_requests` = 10 × concurrency per stage. `num_conversations` = max(largest stage concurrency, largest stage `num_requests` ÷ mean turns). 0.7.1 requires concurrency ≤ conversations, and a pool any smaller would reuse blueprints within a stage, which inflates prefix-cache hits |
 | replay (`--traces`) | `load.type: trace_session_replay`, `data.type: otel_trace_replay`, **`api: chat`** | any OTel trace directory in GCS (e.g. Exgentic exported from HF), synced by the init container; `use_static_model: true` → served model | `concurrent_sessions` = {0.25, 0.5, 0.75, 1.0} × Cmax with I = overrides `replayContextTokens` (default 16,000); each stage `duration` 300 s plus `max_stage_duration` 600 s (0.7.1), so stages are bounded by time rather than by corpus size |
 
 Guards applied to every run (the generator refuses or fixes them, and logs which):
@@ -246,7 +258,7 @@ One file per run × target: `ConfigMap <name>-bench-<run>-<target>` (`config.yam
 - `python3 benchmarks/capacity.py`: assert-based self-check of the formulas against the three g4-96 rows above,
   plus the guards (refuses I + O > L, timeout ordering, dedup and rounding).
 - `benchmarks/test.sh`: renders every profile in `pipeline/profiles/` with `--kv-tokens 100000 --max-seqs 64
-  --endpoint http://test` (offline; R and P come from the dry-run render using `pipeline/.cache`). It checks that the YAML parses, names are DNS-valid, every stage list is
+  --tpot 0.05 --endpoint http://test` (offline; R and P come from the dry-run render using `pipeline/.cache`). It checks that the YAML parses, names are DNS-valid, every stage list is
   non-empty and ascending, base_url and seed match across the two targets, and the timeout guard holds. About 10 s, like
   `pipeline/test.sh`.
 
