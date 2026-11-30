@@ -15,6 +15,7 @@ COMPONENTS=""; PATCHES=""; ROUTER_VALUES=""; ROUTER_SET=""
 WAIT_TIMEOUT=60m
 MODEL_ALIAS=""                 # short model slug when the HF name makes NAME too long
 MODEL_GCS_URI=""               # "" = $MODEL_BUCKET/<folder of MODEL>
+DRAFT_GCS_URI=""               # "" = $MODEL_BUCKET/<folder of DRAFT_MODEL>
 DRAFT_MODEL=""                 # HF id of a draft / EAGLE model for speculative decoding
 SPEC_CONFIG='{"num_speculative_tokens": 5}'   # vLLM --speculative-config; "model" is filled from DRAFT_MODEL
 MS_ARGS_JSON='[]'; MS_TP=""; MS_REPLICAS=""   # modelserver.args / tensorParallel / replicas
@@ -51,7 +52,7 @@ load_profile() {
     + ((.modelserver.kvCache // {}) | keys - ["gpuTokens","bytesPerToken"] | map("modelserver.kvCache." + .))
     + ((.router // {}) | keys - ["mode","values","set","chartVersion"] | map("router." + .))
     + ((.gateway // {}) | keys - ["provider","name","namespace","baseModel","timeoutSec"] | map("gateway." + .))
-    + ((.weights // {}) | keys - ["gcsUri"] | map("weights." + .)) | .[]' "$PROFILE")
+    + ((.weights // {}) | keys - ["gcsUri","draftGcsUri"] | map("weights." + .)) | .[]' "$PROFILE")
   [[ -z $bad ]] || die "unknown key(s) in $PROFILE: $(echo $bad)"
 
   # scalar -> var, list -> space-joined var, map -> JSON; absent keys keep the defaults
@@ -69,7 +70,7 @@ load_profile() {
       ["ROUTER_SET", (.router.set | select(. != null) | join(" "))],
       ["GATEWAY_PROVIDER", .gateway.provider], ["GATEWAY_NAME", .gateway.name],
       ["GATEWAY_NAMESPACE", .gateway.namespace], ["BASE_MODEL", .gateway.baseModel], ["GATEWAY_TIMEOUT", .gateway.timeoutSec],
-      ["MODEL_GCS_URI", .weights.gcsUri], ["LLMD_REF", .llmdRef], ["WAIT_TIMEOUT", .waitTimeout] ]
+      ["MODEL_GCS_URI", .weights.gcsUri], ["DRAFT_GCS_URI", .weights.draftGcsUri], ["LLMD_REF", .llmdRef], ["WAIT_TIMEOUT", .waitTimeout] ]
     | .[] | select(.[1] != null) | .[0] + "=" + (.[1] | tostring | @sh)' "$PROFILE")"
 
   # speculativeConfig needs either a draftModel or a self-contained method (mtp, ngram, ...)
@@ -95,7 +96,7 @@ slug() { tr '[:upper:]' '[:lower:]' <<<"$1" | sed -E 's/[^a-z0-9]+/-/g; s/^-+//;
 # print_env: the resolved settings as shell assignments (./deploy.sh <profile> --env; used by test.sh, bundle.sh)
 print_env() {
   local v
-  for v in NAME NAMESPACE SERVICE_ACCOUNT ROUTER_SERVICE_ACCOUNT MONITORING MODEL STRATEGY ENGINE DRAFT_MODEL SPEC_CONFIG MODELSERVER_OVERLAY COMPONENTS PATCHES \
+  for v in NAME NAMESPACE SERVICE_ACCOUNT ROUTER_SERVICE_ACCOUNT MONITORING MODEL STRATEGY ENGINE DRAFT_MODEL DRAFT_GCS_URI SPEC_CONFIG MODELSERVER_OVERLAY COMPONENTS PATCHES \
            ROUTER_MODE ROUTER_VALUES MS_TP MS_REPLICAS MS_ARGS_JSON MS_IMAGE KV_GPU_TOKENS KV_BYTES_PER_TOKEN SPEC_SET GATEWAY_PROVIDER GATEWAY_NAME GATEWAY_NAMESPACE \
            BASE_MODEL GATEWAY_TIMEOUT MODEL_BUCKET LLMD_REF WAIT_TIMEOUT SMOKE_IMAGE; do
     printf '%s=%q\n' "$v" "${!v}"

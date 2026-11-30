@@ -149,6 +149,7 @@ gateway:
   timeoutSec: <chart's 300>
 weights:
   gcsUri: <MODEL_BUCKET>/<folder of model>
+  draftGcsUri: <MODEL_BUCKET>/<folder of draftModel>
 llmdRef: 565373b741e90bffa27930b4669c6e1f222f6225
 waitTimeout: 60m
 ```
@@ -212,6 +213,7 @@ The pipeline always sets these, so values files cannot change them: `router.mode
 | Field | Default | What and when |
 | --- | --- | --- |
 | `gcsUri` | `MODEL_BUCKET/<folder of model>` | garuda used a non-standard folder, or you ship a new revision (always a **new** folder: nodes cache by path). |
+| `draftGcsUri` | `MODEL_BUCKET/<folder of draftModel>` | Same as `gcsUri`, for the `draftModel` weights. |
 
 ## 5. Catalog: model-server overlays
 
