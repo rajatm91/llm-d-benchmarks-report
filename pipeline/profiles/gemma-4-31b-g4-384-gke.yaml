@@ -6,6 +6,10 @@
 # Weights: gs://models_registry/google__gemma-4-31b-it (stored by garuda).
 model: google/gemma-4-31B-it
 strategy: g4-384                          # -> name gemma-4-31b-it-g4-384-vllm
+draftModel: google/gemma-4-31B-it-assistant   # speculative decoding draft (same tokenizer)
+speculativeConfig:
+  model: google/gemma-4-31B-it-assistant  # same as draftModel: vLLM resolves it from the fetched HF cache
+  num_speculative_tokens: 5
 llmdRef: 378b42d18dabe0b9c4ced4e6f3670d93b52db08e   # llm-d/llm-d tag v1.0.0
 modelserver:
   overlay: guides/optimized-baseline/modelserver/gpu/vllm/base
@@ -32,3 +36,4 @@ gateway:
 
 weights:
   gcsUri: gs://models_registry/google__gemma-4-31b-it
+  draftGcsUri: gs://models_registry/google__gemma-4-31b-it-assistant
