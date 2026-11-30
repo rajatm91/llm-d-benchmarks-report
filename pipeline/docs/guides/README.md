@@ -11,6 +11,7 @@ Step-by-step sample deployments. Each one starts from a cluster that meets [prer
 | [05. Wide expert parallelism](05-wide-ep.md) | DeepSeek-R1 wide-EP; GLM-5.2 wide-EP + P/D + tiered (upstream recipe) | 32–64 × H200, full-mesh RDMA | LWS |
 | [06. Several models on one Gateway](06-multi-model-gateway.md) | Two models sharing one Gateway through IPP | — | IPP |
 | [07. Gemma 4 P/D + tiered on G4](07-gemma-pd-tiered-g4.md) | P/D without RDMA, worked end to end including tuning | 3 × g4-standard-96 (RTX PRO 6000) | LWS |
+| [08. Direct baseline](08-direct-baseline.md) | Same model without llm-d, routed through the same Gateway (`/direct`), for benchmark comparison | any (example: g4-standard-96) | GKE Gateway policies |
 
 Air-gapped cluster? Do [air-gapped.md](../air-gapped.md) steps 2–5 before the deploy step of any guide, and pass the same `-e <env>` to every command.
 
