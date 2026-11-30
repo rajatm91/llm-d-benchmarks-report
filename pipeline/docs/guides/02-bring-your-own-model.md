@@ -221,3 +221,23 @@ Steps:
 4. Deploy.
 
 To move a pinned profile to a new llm-d release later, change all three pins together, then `./test.sh` and `docs/check-guide.sh`.
+
+## 6. Clean up
+
+Delete each profile you deployed. The namespace, ServiceAccount and Gateway stay; cached weights stay on the nodes.
+
+```bash
+./deploy.sh -e dev profiles/gemma-4-31b-baseline-agentgateway.yaml --delete
+./deploy.sh -e dev profiles/gemma-4-31b-llmd-1.0-vllm-0.34-agentgateway.yaml --delete
+```
+
+`--delete` re-renders the profile and deletes exactly that render, so run it **before** you edit the profile. If you already changed it, delete what is left by label (every rendered object carries it):
+
+```bash
+N=<name>   # ./deploy.sh <profile> --name
+kubectl delete -n <NAMESPACE> -l llm-d.ai/deployment=$N --ignore-not-found \
+  deployment,service,configmap,serviceaccount,role,rolebinding,httproute,inferencepool,podmonitoring,leaderworkerset,disaggregatedset
+kubectl delete -l llm-d.ai/deployment=$N clusterrole,clusterrolebinding
+```
+
+Drop `podmonitoring`, `leaderworkerset` or `disaggregatedset` from the list if that CRD is not installed.

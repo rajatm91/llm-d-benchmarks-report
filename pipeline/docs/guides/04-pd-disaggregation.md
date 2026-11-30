@@ -156,3 +156,12 @@ Steps:
 Without `disaggregatedset-schema`, a strategic-merge patch replaces the whole `roles` list instead of merging into `decode`.
 
 To change TP or GPU count per role, patch the role's `--tensor-parallel-size` arg and `nvidia.com/gpu` requests together. Args are a plain list, so use a JSON patch by index, guarded with `test` ops so an upstream reorder fails the render: `combos/g4-pd-sizing/kustomization.yaml` is a complete example ([guide 07](07-gemma-pd-tiered-g4.md)).
+
+## 6. Clean up
+
+```bash
+./deploy.sh -e prod profiles/pd-gke.yaml --delete
+./deploy.sh -e prod profiles/pd-tiered-cpu-agentgateway.yaml --delete   # if you deployed the combo
+```
+
+Removes the router and the prefill/decode workloads; the namespace, ServiceAccount, Gateway and LWS controller stay. Run it before you change patches or components: it deletes what the current profile renders.
