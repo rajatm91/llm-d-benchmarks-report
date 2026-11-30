@@ -77,6 +77,7 @@ load_profile() {
   [[ $MODEL_GCS_URI == gs://?* ]] || die "weights.gcsUri is required: gs:// folder of $MODEL's files (got '$MODEL_GCS_URI')"
   [[ -z $DRAFT_MODEL || $DRAFT_GCS_URI == gs://?* ]] || die "weights.draftGcsUri is required with draftModel: gs:// folder of $DRAFT_MODEL's files (got '$DRAFT_GCS_URI')"
   [[ -n $DRAFT_MODEL || -z $DRAFT_GCS_URI ]] || die "weights.draftGcsUri is set but draftModel is not"
+  [[ $(yq '.speculativeConfig.model == null' "$PROFILE") == true ]] || die "set the draft with draftModel, not speculativeConfig.model"
   SPEC_SET=$(yq '.speculativeConfig != null' "$PROFILE")
   : "${MODEL:?}" "${STRATEGY:?profile must set STRATEGY}" "${MODELSERVER_OVERLAY:?}"
 

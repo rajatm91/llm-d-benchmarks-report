@@ -182,7 +182,7 @@ waitTimeout: 60m
 | Field | What and when |
 | --- | --- |
 | `draftModel` | HF id of a draft or EAGLE model with the same tokenizer. Weights come from GCS like the main model. Rejected on overlays that already set speculative decoding (GLM-5.2 MTP). |
-| `speculativeConfig` | Map passed as `--speculative-config`. Default `{num_speculative_tokens: 5}`; `model` is filled from `draftModel`. Without `draftModel`, needs a `method` that brings its own drafter (`mtp`, `ngram`). |
+| `speculativeConfig` | Map passed as `--speculative-config`. Default `{num_speculative_tokens: 5}`; `model` is filled from `draftModel` (setting it yourself is an error). Without `draftModel`, needs a `method` that brings its own drafter (`mtp`, `ngram`). |
 
 `--speculative-config` is added only when one of the two is set. On P/D and wide-EP the render warns: upstream does not cover draft models there.
 

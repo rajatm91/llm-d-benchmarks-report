@@ -307,5 +307,7 @@ yq 'del(.weights.draftGcsUri)' profiles/baseline-specdec-agentgateway.yaml > "$T
 ! ./deploy.sh "$T/w.yaml" --name >/dev/null 2>&1 || fail weights "draftModel without weights.draftGcsUri accepted"
 yq '.weights.gcsUri = "models_registry/x"' profiles/baseline-agentgateway.yaml > "$T/w.yaml"
 ! ./deploy.sh "$T/w.yaml" --name >/dev/null 2>&1 || fail weights "non-gs:// weights.gcsUri accepted"
+yq '.speculativeConfig.model = "x/y"' profiles/baseline-specdec-agentgateway.yaml > "$T/w.yaml"
+! ./deploy.sh "$T/w.yaml" --name >/dev/null 2>&1 || fail weights "speculativeConfig.model accepted next to draftModel"
 echo "ok  weights.gcsUri / draftGcsUri required"
 echo "all checks passed"
