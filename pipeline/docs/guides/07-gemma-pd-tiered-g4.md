@@ -356,3 +356,12 @@ Other knobs:
 | Decode `Connection reset` under load | Keep-alive mismatch; keep upstream's `VLLM_HTTP_TIMEOUT_KEEP_ALIVE=120`. |
 
 The general tables in [operations §6](../operations.md#6-troubleshooting) still apply (403 on `fetch-model`, `ImagePullBackOff`, images missing from the lock, ...).
+
+## 8. Clean up
+
+```bash
+./deploy.sh --env-file prod profiles/gemma-4-31b-pd-tiered-g4-gke.yaml --delete
+kubectl -n <NAMESPACE> delete gateway llm-d-gemma-gateway   # optional: the Gateway from 1, used only by this model
+```
+
+`--delete` removes the router and the prefill/decode slices; the namespace, ServiceAccount, LWS and CRDs stay. Run it before you edit the profile or `combos/g4-pd-sizing`: it deletes what the current files render. Cached weights stay on the node SSDs until the nodes are recycled.

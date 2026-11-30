@@ -79,3 +79,11 @@ curl -s http://$IP/v1/completions -H 'Content-Type: application/json' \
 ```
 
 Under real traffic, compare `vllm:prefix_cache_hits` with the baseline. Before production, calibrate the router: [fine-tuning.md](../fine-tuning.md).
+
+## 7. Clean up
+
+```bash
+./deploy.sh -e prod profiles/tiered-cpu-gke.yaml --delete
+```
+
+Removes the router and model servers; the namespace, ServiceAccount and Gateway stay. Run it before you edit the profile: it deletes what the current profile renders.

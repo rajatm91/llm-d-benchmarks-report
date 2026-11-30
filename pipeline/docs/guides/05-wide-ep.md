@@ -99,3 +99,12 @@ Every DP rank logs its own `GPU KV cache size`. `./deploy.sh <profile> --kv-cach
 - otherwise patch the `DisaggregatedSet` roles (size, `--data-parallel-size`, resources) with `modelserver.patches`, plus `disaggregatedset-schema` ([guide 04 §5](04-pd-disaggregation.md#5-change-what-the-overlay-hard-codes)).
 
 Wide-EP routing has nothing hardware-specific to calibrate except where a prefix index is used ([fine-tuning.md](../fine-tuning.md)).
+
+## 5. Clean up
+
+```bash
+./deploy.sh -e prod profiles/<profile>.yaml --delete
+kubectl get pods -n llm-d -l llm-d.ai/deployment=$N        # wait until empty before redeploying a new shape
+```
+
+Removes the router and every leader/worker group; the namespace, ServiceAccount, Gateway and LWS controller stay. Run it before you change the shape: it deletes what the current profile renders.

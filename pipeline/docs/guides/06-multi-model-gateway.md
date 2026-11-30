@@ -117,3 +117,16 @@ Each answer reports the model that served it.
 **From Jenkins**, wrap deploys to one Gateway in a `lock` ([operations §5](../operations.md#5-run-it-from-jenkins)): preflight's route check and the apply are not atomic.
 
 **Alternative:** give a model its own Gateway (as [guide 07](07-gemma-pd-tiered-g4.md) does). No IPP, but a separate address.
+
+## 6. Clean up
+
+Per model: delete the deployment, then its IPP mapping (otherwise IPP keeps routing that model name to a missing pool).
+
+```bash
+./deploy.sh -e dev profiles/qwen3.8-27b-shared-agentgateway.yaml --delete
+./deploy.sh -e dev profiles/qwen3-32b-shared-agentgateway.yaml --delete
+kubectl delete -n llm-d -f ipp-models.yaml
+helm uninstall ipp -n llm-d          # only when no model on this Gateway uses baseModel any more
+```
+
+The namespace, ServiceAccount and Gateway stay.
