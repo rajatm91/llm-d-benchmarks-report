@@ -180,9 +180,9 @@ render_router() {
   else
     chart=$ROUTER_STANDALONE_CHART
   fi
-  # Every deployment: EPP /metrics without auth (--metrics-endpoint-auth=false), so no token ServiceAccount, Secret
-  # or cluster RBAC is needed; the chart then renders no PodMonitoring for it (MONITORING=gmp: add_epp_monitoring adds one)
-  args+=(--set router.monitoring.prometheus.auth.enabled=false)
+  # MONITORING=gmp: EPP /metrics without auth (--metrics-endpoint-auth=false), so no token ServiceAccount, Secret
+  # or cluster RBAC is needed; the chart then renders no PodMonitoring for it, add_epp_monitoring adds one
+  [[ $MONITORING != gmp ]] || args+=(--set router.monitoring.prometheus.auth.enabled=false)
   # gateway.timeoutSec: non-GKE providers take it as the HTTPRoute timeout; GKE's GCPBackendPolicy below
   if [[ -n $GATEWAY_TIMEOUT ]]; then
     [[ $GATEWAY_TIMEOUT =~ ^[1-9][0-9]*$ ]] || die "gateway.timeoutSec must be a whole number of seconds, got '$GATEWAY_TIMEOUT'"
