@@ -1,0 +1,151 @@
+# Voicebot conversation replay (inference-perf v0.7.1), for a manual run.
+#
+# Workload: 425k calls/month, 10 h/day x 18 days -> 0.656 calls/s (2,361/h).
+#   System prompt 14k (13.5k shared + ~0.5k per call), user 100-150 tok/turn, reply 25-150 tok/turn.
+# GPU demand is turns/s = calls/s x turns per call: 3.94 at 6 turns (avg), ~5.9 in a 1.5x peak hour.
+# Short replies: generation is ~2-4 s per turn, so a call spends most of its time in the pause
+#   (bot speaking + user speaking). Turns/s from N call slots ~= N / (~3 s + mean pause 37.5 s) = N / 40.
+#   The ladder is sized in turns/s: 45 calls ~1.1, 160 ~3.9 (avg demand), 240 ~5.9 (peak), 360 ~9, 540 ~13.
+# Route: run through the EPP gateway. The direct Service spreads turns round-robin, so 7 of 8 turns land
+#   on a pod without the conversation's history and re-read it.
+# Context: turn n needs at most 14,000 + n x (150 + 150) tokens -> 20 turns = 20,000. Synthetic text
+#   re-tokenizes ~15% longer, so keep --max-model-len=32768.
+#
+# Note: inference-perf generates a new shared system prompt for every stage, so the first
+#   concurrency_level requests of each stage (1/20 of it) prefill a cold 13.5k prefix. That inflates
+#   p95/p99 TTFT; production keeps the prompt warm. Exclude them when computing goodput.
+#
+# Fill in every <...>, then:
+#   kubectl apply -n <namespace> -f benchmarks/manual/voicebot-replay.yaml
+#   kubectl logs -n <namespace> -f job/voicebot-replay -c inference-perf
+# Rerun: kubectl delete job voicebot-replay -n <namespace>, then apply again.
+# Saturation variant (GPU ceiling, no user time): delete tool_call_latency_sec below.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: voicebot-replay
+data:
+  config.yml: |
+    api:
+      type: completion
+      streaming: true
+      headers:
+        x-slo-ttft-ms: "500"          # voicebot SLO: first audio fast
+        x-slo-tpot-ms: "100"          # 10 tok/s, well above speech rate
+      # session_token_header_key: x-session-token   # only if the router runs a session-affinity plugin
+
+    server:
+      type: vllm
+      model_name: google/gemma-4-31B-it
+      base_url: <http://GATEWAY_IP>   # EPP: gateway address; direct: http://<name>-direct:8000
+      ignore_eos: true                # replies are exactly the sampled length
+      wait_for: reachable             # gateway in front of the pool
+
+    tokenizer:
+      pretrained_model_name_or_path: /data/tokenizer
+
+    data:
+      type: conversation_replay
+      conversation_replay:
+        seed: 42
+        max_model_len: 32768          # = vLLM --max-model-len. Client drops oldest turns so prompt + max_tokens
+                                      # + 200 fits; without it the client never trims (default 225,000).
+                                      # Trimming shifts the history and breaks the prefix cache, so keep it
+                                      # equal to the server limit, never lower.
+        num_conversations: 1800       # >= largest concurrency_level (540) and >= 10,800 requests / ~6 turns
+        shared_system_prompt_len: 13500
+        dynamic_system_prompt_len:    # per-call part of the 14k prompt (customer data, etc.)
+          type: uniform
+          min: 300
+          max: 500
+        turns_per_conversation:
+          type: normal
+          min: 2
+          max: 20                     # your max; mean 6 is an assumption: replace with the production average
+          mean: 6
+          std_dev: 3
+        input_tokens_per_turn:
+          type: uniform
+          min: 100
+          max: 150
+        output_tokens_per_turn:
+          type: uniform
+          min: 25
+          max: 150
+        tool_call_latency_sec:        # gap between bot reply and next user turn: bot speaking (25-150 tok ~ 8-45 s)
+          type: uniform               # + user speaking; replace with the gap measured in call logs.
+          min: 15                     # Keeps the call's slot, so concurrency_level == concurrent calls.
+          max: 60
+
+    load:
+      type: concurrent
+      stages:                         # concurrent calls; per pod on 8 replicas in ()
+                                      # num_requests = 20 x concurrency: ~20 turns = ~3.3 conversations per slot,
+                                      # so most of each stage runs with slots out of step (realistic mix)
+        - {concurrency_level: 45, num_requests: 900}      # ~1.1 turns/s  stated 40-45 concurrent calls
+        - {concurrency_level: 160, num_requests: 3200}    # ~3.9 turns/s  average demand (6 turns/call)
+        - {concurrency_level: 240, num_requests: 4800}    # ~5.9 turns/s  1.5x peak hour
+        - {concurrency_level: 360, num_requests: 7200}    # ~9   turns/s  headroom
+        - {concurrency_level: 540, num_requests: 10800}   # ~13  turns/s  ~ average demand at 20 turns/call
+      num_workers: 8
+      worker_max_concurrency: 104     # 8 x 104 = 832 >= 1.5 x 540 call slots
+      request_timeout: 840            # gateway timeoutSec 900 - 60
+      base_seed: 42
+
+    report:
+      request_lifecycle:
+        summary: true
+        per_stage: true
+        per_request: true             # exact SLO pass rates (goodput) per request
+        per_request_fields:           # timings only: raw ~18k-token prompts x 26,900 requests would be GBs
+          request: false
+          response: false
+          info: false
+          response_chunks: false
+          computed_metrics: true      # per-request TTFT / TPOT / ITL / e2e
+      prometheus:
+        summary: true
+        per_stage: true               # cache hit rate, KV usage, queue per stage; needs a metrics: block
+
+    storage:
+      local_storage:
+        path: /results/voicebot-replay-{timestamp}
+      google_cloud_storage:
+        bucket_name: <bucket>
+        path: <folder>/epp/<deployment-name>/replay-voicebot/{timestamp}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: voicebot-replay
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      serviceAccountName: llm-d-modelserver   # SERVICE_ACCOUNT from pipeline/envs/<env>.env (needs GCS read + write)
+      initContainers:
+        - name: fetch-tokenizer               # tokenizer/config files only, no weights
+          image: <DOWNLOADER_IMAGE>           # from pipeline/envs/<env>.env
+          command: ["/bin/bash", "-c"]
+          args:
+            - gcloud storage rsync --recursive --exclude='.*\.(safetensors|bin|pth|pt)$'
+              gs://models_registry/google__gemma-4-31b-it /data/tokenizer
+          volumeMounts: [{name: data, mountPath: /data}]
+      containers:
+        - name: inference-perf
+          image: <INFERENCE_PERF_IMAGE>       # v0.7.1
+          args: ["--config_file", "/config/config.yml"]
+          env:
+            - {name: HF_HUB_OFFLINE, value: "1"}
+            - {name: TRANSFORMERS_OFFLINE, value: "1"}
+          resources:
+            requests: {cpu: "8", memory: 32Gi}
+          volumeMounts:
+            - {name: config, mountPath: /config}
+            - {name: data, mountPath: /data}
+            - {name: results, mountPath: /results}
+      volumes:
+        - {name: config, configMap: {name: voicebot-replay}}
+        - {name: data, emptyDir: {}}
+        - {name: results, emptyDir: {}}
