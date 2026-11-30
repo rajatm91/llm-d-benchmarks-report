@@ -47,6 +47,8 @@ gateway:
   name: llm-d-inference-gateway
   namespace: agentgateway-system
   baseModel: Qwen/Qwen3.8-27B             # route matches X-Gateway-Base-Model-Name: Qwen/Qwen3.8-27B
+weights:
+  gcsUri: gs://models_registry/qwen__qwen3.8-27b
 ```
 
 ```yaml
@@ -63,6 +65,8 @@ gateway:
   name: llm-d-inference-gateway
   namespace: agentgateway-system
   baseModel: Qwen/Qwen3-32B
+weights:
+  gcsUri: gs://models_registry/qwen__qwen3-32b
 ```
 
 Save both under `profiles/`. **Every** model on the shared Gateway needs `baseModel`, including one that was there first. The second profile is guide 01's deployment plus `baseModel`: same name (`qwen3-32b-baseline-vllm`), so deploying it updates that deployment in place.

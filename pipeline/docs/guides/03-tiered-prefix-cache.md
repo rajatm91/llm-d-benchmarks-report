@@ -27,6 +27,8 @@ gateway:
   provider: gke                            # GKE Gateway → HealthCheckPolicy rendered
   name: llm-d-inference-gateway
   namespace: gateway-infra
+weights:
+  gcsUri: gs://models_registry/qwen__qwen3-32b
 ```
 
 | Line | Why |

@@ -35,6 +35,8 @@ gateway:
   provider: gke
   name: llm-d-inference-gateway
   namespace: gateway-infra
+weights:
+  gcsUri: gs://models_registry/deepseek-ai__deepseek-r1-0528
 ```
 
 **Step 3. Render, check, deploy.**
@@ -72,6 +74,8 @@ gateway:
   name: llm-d-inference-gateway
   namespace: agentgateway-system
 waitTimeout: 120m                          # large models load slowly
+weights:
+  gcsUri: gs://models_registry/zai-org__glm-5.2-fp8
 ```
 
 | Line | Why |

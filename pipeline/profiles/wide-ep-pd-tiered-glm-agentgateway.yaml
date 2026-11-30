@@ -18,3 +18,6 @@ gateway:
   name: llm-d-inference-gateway
   namespace: agentgateway-system
 waitTimeout: 120m
+
+weights:
+  gcsUri: gs://models_registry/zai-org__glm-5.2-fp8

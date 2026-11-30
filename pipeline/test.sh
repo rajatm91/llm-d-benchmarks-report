@@ -5,10 +5,6 @@ set -euo pipefail
 cd "$(dirname "$0")"
 fail() { echo "FAIL [$1]: $2" >&2; exit 1; }
 SA=${SERVICE_ACCOUNT:-llm-d-modelserver}
-export MODEL_BUCKET=${MODEL_BUCKET:-gs://llm-d-test-models}   # weights always come from GCS (garuda layout)
-# garuda folder naming, spelled out independently of deploy.sh's implementation
-folder() { python3 -c 'import sys; print(sys.argv[1].lower().replace("/","__",1))' "$1"; }
-[[ $(folder google/gemma-4-31B-it) == google__gemma-4-31b-it ]] || fail layout "folder() disagrees with garuda's documented example"
 WORKLOADS='.kind == "Deployment" or .kind == "LeaderWorkerSet" or .kind == "DisaggregatedSet"'
 POD_LABELS='.. | select(tag == "!!map" and has("metadata") and (.spec | tag) == "!!map" and (.spec | has("containers"))) | .metadata.labels'
 CMD='((.command // []) + (.args // [])) | join(" ")'                 # a container's command line
@@ -51,8 +47,8 @@ for p in profiles/*.yaml; do
     # GCS weights: every vLLM pod fetches first, loads offline, never needs the HF token
     v=$VLLM_POD
     [[ $(yq -N "$v | .initContainers[0].name" "$B/modelserver.yaml" | sort -u) == fetch-model ]] || fail "$NAME" "vLLM pod without fetch-model as first init container"
-    want="models--${MODEL//\//--} ${MODEL_BUCKET%/}/$(folder "$MODEL")"
-    [[ -z $DRAFT_MODEL ]] || want+=$'\n'"models--${DRAFT_MODEL//\//--} ${MODEL_BUCKET%/}/$(folder "$DRAFT_MODEL")"
+    want="models--${MODEL//\//--} $(yq '.weights.gcsUri' "$p")"
+    [[ -z $DRAFT_MODEL ]] || want+=$'\n'"models--${DRAFT_MODEL//\//--} $(yq '.weights.draftGcsUri' "$p")"
     [[ $(yq -o=json -I=0 "$v | .initContainers[0].env[] | select(.name == \"MODELS\") | .value" "$B/modelserver.yaml" | sort -u) == "$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$want")" ]] ||
       fail "$NAME" "fetch-model MODELS is not: $want"
     # model swap: every vLLM command runs MODEL, pods are labelled with it, no foreign model id left
@@ -304,4 +300,12 @@ if [[ -f .cache/images.lock ]]; then
   ! IMAGE_REMOTES="ghcr.io=$R/gh" ./deploy.sh profiles/gemma-4-31b-llmd-1.0-vllm-0.34-agentgateway.yaml --dry-run >/dev/null 2>&1 || fail "$n" "unmapped host without IMAGE_REGISTRY should fail"
   echo "ok  IMAGE_REMOTES pull-through for all profiles"
 fi
+# weights: the profile must name every GCS folder; nothing is derived
+yq 'del(.weights)' profiles/baseline-agentgateway.yaml > "$T/w.yaml"
+! ./deploy.sh "$T/w.yaml" --name >/dev/null 2>&1 || fail weights "profile without weights.gcsUri accepted"
+yq 'del(.weights.draftGcsUri)' profiles/baseline-specdec-agentgateway.yaml > "$T/w.yaml"
+! ./deploy.sh "$T/w.yaml" --name >/dev/null 2>&1 || fail weights "draftModel without weights.draftGcsUri accepted"
+yq '.weights.gcsUri = "models_registry/x"' profiles/baseline-agentgateway.yaml > "$T/w.yaml"
+! ./deploy.sh "$T/w.yaml" --name >/dev/null 2>&1 || fail weights "non-gs:// weights.gcsUri accepted"
+echo "ok  weights.gcsUri / draftGcsUri required"
 echo "all checks passed"

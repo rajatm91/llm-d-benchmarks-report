@@ -75,7 +75,7 @@ With `MONITORING=gmp`, metrics such as `vllm:num_requests_running` and `vllm:num
 | Change flags, replicas or TP | Edit the profile, `--dry-run`, then `./deploy.sh <profile>`. |
 | Upgrade vLLM for one model | Set `modelserver.image`. Air-gapped: `./bundle.sh profiles/<it>.yaml` and mirror the new row first. Only that model's vLLM containers change. |
 | New weights for the same model | Have garuda store them in a **new folder**, set `weights.gcsUri`, redeploy. Nodes cache by path, so new files under an old path are not picked up. |
-| Add a model | Check `gcloud storage ls gs://models_registry/<folder>/config.json`, write a profile ([guide 02](guides/02-bring-your-own-model.md)), validate, bundle if air-gapped, deploy. |
+| Add a model | Check `gcloud storage ls gs://<bucket>/<folder>/config.json`, write a profile with that folder in `weights.gcsUri` ([guide 02](guides/02-bring-your-own-model.md)), validate, bundle if air-gapped, deploy. |
 | Tune the router after first deploy | [fine-tuning.md](fine-tuning.md) |
 | Remove a deployment | `./deploy.sh <profile> --delete`. Removes exactly the rendered objects; namespace, ServiceAccount and Gateway stay. |
 | Upgrade llm-d | Change `llmdRef` (or `LLMD_REF` in `lib/profile.sh`), run `./test.sh` and `docs/check-guide.sh`, re-bundle. Upstream moves fail the render before anything reaches a cluster. |
@@ -99,7 +99,6 @@ pipeline {
     NAMESPACE      = 'llm-d'
     IMAGE_REGISTRY = 'us-docker.pkg.dev/<project>/llm-d'
     IMAGE_TEMPLATE = '{registry}/{path}:{tag}'   // same as when bundle.sh wrote the mirror list
-    MODEL_BUCKET   = 'gs://models_registry'
   }
   options { timeout(time: 3, unit: 'HOURS') }
   stages {
@@ -159,7 +158,7 @@ The per-cluster kubeconfig credential plays the role of the env file's `KUBECONF
 | Symptom | Cause and fix |
 | --- | --- |
 | `Init:0/1`, `fetch-model` log shows 403 | SA can't read the bucket: Workload Identity binding, Private Google Access ([prerequisites §7](prerequisites.md#7-namespace-serviceaccount-and-bucket-access)). |
-| `fetch-model`: `no config.json at the top of gs://...` | Folder name or layout differs. `gcloud storage ls` it; set `weights.gcsUri` if garuda used another name. |
+| `fetch-model`: `no config.json at the top of gs://...` | Folder name or layout differs. `gcloud storage ls` it; fix `weights.gcsUri` / `weights.draftGcsUri` to the folder that holds `config.json`. |
 | `fetch-model` "fetching" for a long time | Expected on a node's first download. Other pods on the node wait on its lock. |
 | `ImagePullBackOff` | Node SA lacks `artifactregistry.reader`, or the image isn't at the referenced path. Compare `kubectl describe pod` with `dist/images-to-mirror.tsv`; check `IMAGE_REGISTRY` / `IMAGE_TEMPLATE` matched between bundle and deploy. |
 | Pending: insufficient `nvidia.com/gpu` or ephemeral storage | Not enough free GPUs or local SSD. Check `tensorParallel × replicas` against the pool, and model size against local SSD. |

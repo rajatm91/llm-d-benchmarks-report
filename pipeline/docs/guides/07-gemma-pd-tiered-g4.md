@@ -227,6 +227,8 @@ gateway:
   name: llm-d-gemma-gateway               # its own Gateway: another model already owns "/" on llm-d-inference-gateway
   # no namespace: the Gateway lives in the deployment's NAMESPACE (env file), e.g. kserve-poc
   timeoutSec: 900                         # load balancer backend timeout (chart default 300s) for long generations
+weights:
+  gcsUri: gs://models_registry/google__gemma-4-31b-it
 ```
 
 Order of `components` matters: the image component and `disaggregatedset-schema` first, then `pd-tiered-cpu` (patches prefill args by index), then `g4-pd-sizing`. Keep `gateway.provider: gke`: it makes the router render the `HealthCheckPolicy` and `GCPBackendPolicy` the GKE load balancer needs. To use agentgateway instead, set `provider: agentgateway`, `name: llm-d-inference-gateway` and `namespace: agentgateway-system` ([prerequisites §5](../prerequisites.md#5-a-gateway)).

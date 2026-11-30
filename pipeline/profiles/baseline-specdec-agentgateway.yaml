@@ -1,6 +1,6 @@
 # Optimized baseline + speculative decoding with a separate draft model.
 # Qwen3-32B target, Qwen3-0.6B draft (same tokenizer), 2 replicas x TP=2. Both models are read
-# from the same bucket when MODEL_BUCKET is set: gs://<bucket>/Qwen/Qwen3-32B and .../Qwen3-0.6B.
+# from GCS: weights.gcsUri and weights.draftGcsUri.
 model: Qwen/Qwen3-32B
 strategy: baseline-specdec
 draftModel: Qwen/Qwen3-0.6B
@@ -15,3 +15,7 @@ gateway:
   provider: agentgateway
   name: llm-d-inference-gateway
   namespace: agentgateway-system
+
+weights:
+  gcsUri: gs://models_registry/qwen__qwen3-32b
+  draftGcsUri: gs://models_registry/qwen__qwen3-0.6b
