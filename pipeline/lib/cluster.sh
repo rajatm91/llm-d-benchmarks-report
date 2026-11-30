@@ -67,8 +67,15 @@ apply_all() {
 wait_ready() {
   if [[ $ROUTER_MODE == gateway ]]; then
     log "waiting for HTTPRoute to be accepted by $GATEWAY_NAMESPACE/$GATEWAY_NAME"
-    kubectl wait httproute/"$NAME" -n "$NAMESPACE" --timeout=5m \
-      --for=jsonpath='{.status.parents[0].conditions[?(@.type=="Accepted")].status}'=True
+    # Poll, not `kubectl wait --for=jsonpath=...parents[0]...`: that errors out ("array index out of
+    # bounds") instead of waiting while the controller has not written status.parents yet (GKE is slow).
+    local deadline=$((SECONDS + 300))
+    until [[ $(kubectl get httproute "$NAME" -n "$NAMESPACE" \
+        -o jsonpath='{.status.parents[*].conditions[?(@.type=="Accepted")].status}' 2>/dev/null) == *True* ]]; do
+      ((SECONDS < deadline)) ||
+        die "HTTPRoute $NAME not Accepted by $GATEWAY_NAMESPACE/$GATEWAY_NAME after 5m: kubectl describe httproute $NAME -n $NAMESPACE"
+      sleep 5
+    done
   fi
   log "waiting up to $WAIT_TIMEOUT for model-server pods (llm-d.ai/deployment=$NAME); large models take a while"
   until kubectl get pod -n "$NAMESPACE" -l "llm-d.ai/deployment=$NAME" -o name | grep -q .; do sleep 5; done
