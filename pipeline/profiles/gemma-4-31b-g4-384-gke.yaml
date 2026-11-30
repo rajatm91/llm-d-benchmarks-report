@@ -1,0 +1,29 @@
+# Gemma 4 31B-it on 1 x g4-standard-384 (8 x NVIDIA RTX PRO 6000, 96 GB each), optimized baseline.
+# 8 replicas x TP=1 on the one node: whole model per GPU, one replica per GPU.
+#   Per pod (base overlay): requests 8 CPU / 96Gi, limits 16 CPU / 128Gi -> x8 = 64 CPU / 768-1024Gi,
+#   inside the node's 384 vCPU / 1,440 GB.
+#   Rollouts: all 8 GPUs are busy, so surge pods stay Pending until old ones stop (default 25% maxUnavailable).
+# Weights: gs://models_registry/google__gemma_4_31b_it (stored by garuda).
+model: google/gemma-4-31B-it
+strategy: g4-384                          # -> name gemma-4-31b-it-g4-384-vllm
+llmdRef: 378b42d18dabe0b9c4ced4e6f3670d93b52db08e   # llm-d/llm-d tag v1.0.0
+modelserver:
+  overlay: guides/optimized-baseline/modelserver/gpu/vllm/base
+  image: docker.io/vllm/vllm-openai:v0.34.0
+  tensorParallel: 1                       # BF16 weights ~62.5 GB fit on the 96 GB GPU
+  replicas: 8                             # 1 node x 8 GPUs / tensorParallel 1
+  args:
+    - --max-model-len=32768               # ~24 GB left for KV cache; check "GPU KV cache size" in the log
+    # - --quantization=fp8                # optional: weights ~31 GB -> ~55 GB for KV cache
+router:
+  chartVersion: v1.0.0
+  values:
+    - guides/optimized-baseline/router/optimized-baseline.values.yaml
+  set:
+    - router.epp.image.tag=v1.0.0
+gateway:
+  provider: gke                           # renders HealthCheckPolicy + GCPBackendPolicy (else every request 503s)
+  name: llm-d-gemma-gateway               # same Gateway as gemma-4-31b-pd-tiered-g4-gke: delete that one first
+                                          # (preflight refuses a second "/" route on one Gateway)
+  # no namespace: the Gateway lives in the deployment's NAMESPACE (env file), e.g. kserve-poc
+  timeoutSec: 900                         # load balancer backend timeout (chart default 300s) for long generations
