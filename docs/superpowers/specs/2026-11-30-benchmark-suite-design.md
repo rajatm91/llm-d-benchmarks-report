@@ -39,7 +39,8 @@ capacity prevent both mistakes.
   `inference-perf --analyze <dir-epp> <dir-direct> -u <out> --analyze-labels EPP Direct --analyze-latency-stat p95`
   draws the comparison charts, and every stage also writes a BR0.2 partial (the llm-d standard report
   format) that the later project can build on.
-- Applying, watching or cleaning up Jobs (`kubectl apply/delete -f` is the interface).
+- Deploying or deleting profiles. `run.sh` benchmarks deployments that are already running and skips those that aren't.
+  The user runs `pipeline/deploy.sh` between batches (for example when profiles compete for the same GPUs).
 - The `llmdbenchmark` CLI (needs `curl | bash`, `sudo`, a run-time clone: not air-gap friendly).
 - Sweep results feeding other runs (runs stay independent).
 - Changing anything under `pipeline/` or writing to a profile.
@@ -84,7 +85,8 @@ capacity prevent both mistakes.
 llm-d-benchmarks-report/
 ├── pipeline/                      # unchanged
 └── benchmarks/
-    ├── generate.sh                # entry point
+    ├── generate.sh                # profile + env → suites/<name>/
+    ├── run.sh                     # runs suites back to back against running deployments
     ├── capacity.py                # inputs → ceilings → stages (stdlib only); self-check in __main__
     ├── templates/
     │   ├── fixed.yaml  poisson.yaml  sweep.yaml  shared-prefix.yaml  replay.yaml   # inference-perf config skeletons
@@ -113,7 +115,34 @@ benchmarks/generate.sh -e <env> <path/to/profile.yaml>
     [--traces gs://...]                                   # replay: use this OTel trace corpus instead of synthetic
 ```
 
-Run a test: `kubectl apply -f benchmarks/suites/<name>/poisson-epp.yaml`.
+Run one test by hand: `kubectl apply -f benchmarks/suites/<name>/poisson-epp.yaml`. For batches, use `run.sh`:
+
+```
+benchmarks/run.sh -e <env> --results gs://<bucket>/<folder> <profile.yaml>...
+    [--run TYPE]... [--preset NAME|all]... [--target epp|direct] [--no-reset]
+```
+
+For each profile, run type (and preset) and target, strictly one after another:
+
+1. **Preflight.** Skip the profile, logged as `SKIPPED: not deployed`, unless its model-server pods
+   (`llm-d.ai/deployment=<name>`) are all Ready. Skip with `SKIPPED: suite missing/stale` if
+   `suites/<name>/` doesn't exist or its `capacity.json` is from a different profile or env (the generator records
+   a hash of both). `run.sh` never regenerates or deploys.
+2. **Cold cache** (default; `--no-reset` skips it): `kubectl rollout restart` the model-server Deployment/LWS and
+   wait for Ready. Every run starts with an empty prefix cache. Without this, the second of two runs with the same seed
+   (for example `epp` after `direct`) hits prompts cached by the first and looks better than it is. It costs a few
+   minutes per run, since weights reload from the node-local cache. A failed restart marks the rest of that
+   profile's runs `SKIPPED: reset failed`.
+3. **Apply.** Patch the ConfigMap's `storage.google_cloud_storage` bucket and path with yq to the results layout below,
+   then `kubectl apply`. Committed suite files keep `BENCH_RESULTS_GCS_URI` as their default destination.
+4. **Wait.** `kubectl wait` for the Job to complete or fail. The deadline is the planned stage time from `capacity.json`
+   plus 30 %; if it passes, the Job is deleted and the run recorded as `TIMEOUT`.
+5. **Clean up.** Record the status, save the Job's pod log next to the results (`gcloud storage cp`), and delete the Job and
+   ConfigMap (and the `-direct` Service after a profile's last direct run). A failed run doesn't stop the batch.
+6. At the end, print a summary table (profile, run, target, status, duration, results path) and write it as
+   `gs://<bucket>/<folder>/summary-<timestamp>.json`. The exit code is non-zero if any run failed or timed out.
+
+`run.sh` uploads no results itself: the Job writes to GCS directly, and `run.sh` only sets where.
 
 ## Inputs
 
@@ -300,7 +329,10 @@ One file per run × target: `ConfigMap <name>-bench-<run>-<target>` (`config.yam
 - Main container `$INFERENCE_PERF_IMAGE`: `inference-perf --config_file /etc/config/config.yaml`, with env
   `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`. `tokenizer.pretrained_model_name_or_path: /data/tokenizer`.
 - Results: `storage.google_cloud_storage` →
-  `<BENCH_RESULTS_GCS_URI>/<name>/<run>/<target>/<timestamp>/`. inference-perf writes its native lifecycle and
+  `gs://<bucket>/<folder>/<epp|direct>/<deployment-name>/<loadtype>/<timestamp>/`. The bucket and folder come from
+  `run.sh --results` or `BENCH_RESULTS_GCS_URI`. `<loadtype>` is `fixed`, `poisson`, `sweep`, `shared-prefix`, or
+  `replay-<preset>-<sat|prod>`. The deployment name, not the model, keeps two profiles serving the same model
+  apart (the model ID is in `capacity.json`). The timestamp keeps reruns from overwriting each other. inference-perf writes its native lifecycle and
   Prometheus reports and the per-stage BR0.2 partials there. The generator also embeds `capacity.json` in the ConfigMap, and the Job copies it
   next to the results, so a results folder explains its own stages.
 
@@ -309,7 +341,8 @@ One file per run × target: `ConfigMap <name>-bench-<run>-<target>` (`config.yam
 - `python3 benchmarks/capacity.py`: assert-based self-check of the formulas against the three g4-96 rows above,
   plus the guards (refuses I + O > L, timeout ordering, dedup and rounding).
 - `benchmarks/test.sh`: renders every profile in `pipeline/profiles/` with `--kv-tokens 100000 --max-seqs 64
-  --tpot 0.05 --endpoint http://test` (offline; R and P come from the dry-run render using `pipeline/.cache`). It checks that the YAML parses, names are DNS-valid, every stage list is
+  --tpot 0.05 --endpoint http://test`. It also runs `run.sh --dry-run`, which prints the plan (order, patched results
+  paths, deadlines) without touching a cluster, for a two-profile batch. (offline; R and P come from the dry-run render using `pipeline/.cache`). It checks that the YAML parses, names are DNS-valid, every stage list is
   non-empty and ascending, base_url and seed match across the two targets, and the timeout guard holds. About 10 s, like
   `pipeline/test.sh`.
 
