@@ -10,7 +10,12 @@ for each run is **calculated from the deployment's capacity**, not hand-picked, 
 RTX PRO 6000 and a suite for wide-EP GLM each test the range where that deployment's behaviour
 changes.
 
-Why: the first Gemma 4 31B runs (3 × g4-standard-96, 6 GPUs, with vs without EPP; reports in
+**Headline question: how many concurrent voicebot calls does a deployment carry within the voice latency SLO?**
+The voicebot (NEEV) is the production workload being sized. Calls per GPU within the SLO is the sizing number that
+decides hardware (RTX PRO 6000, H200, smaller or larger). The other run types characterise the deployment around
+that number: its saturation point, prefix-cache behaviour, and the effect of the router.
+
+Why calculated loads: the first Gemma 4 31B runs (3 × g4-standard-96, 6 GPUs, with vs without EPP; reports in
 `~/Downloads/LLM-D Benchmark Reports/`) put most stages far past capacity. Poisson 80/160 req/s,
 shared-prefix 4–32 req/s and fixed 192/384 were pure overload (~70 % of runtime). The shared-prefix
 pool (150 × 10k tokens) exceeded what the KV cache could hold next to in-flight work, so the prefix-cache
@@ -19,6 +24,8 @@ capacity prevent both mistakes.
 
 ## Goals
 
+- **Voicebot sizing:** the replay run's voicebot presets produce per-stage goodput against the voice SLO at
+  stated concurrent-call counts, so "max calls within the SLO" can be read off for any profile on any hardware.
 - `benchmarks/generate.sh` renders, from one profile + one env file, ready-to-apply
   `ConfigMap + Job` YAML per run type, plus a `capacity.json` that records every input and derived number.
 - Stages bracket each run's capacity ceiling (roughly 0.1–1.2 ×), never mostly overload.
@@ -102,6 +109,7 @@ benchmarks/generate.sh -e <env> <path/to/profile.yaml>
     [--target epp|direct]                                 # default: both
     [--kv-tokens N] [--max-seqs N] [--tpot SEC]           # pins; see "Inputs"
     [--endpoint URL]
+    [--preset NAME|all]...                                # replay preset(s); default voicebot-standard
     [--traces gs://...]                                   # replay: use this OTel trace corpus instead of synthetic
 ```
 
@@ -202,8 +210,51 @@ shape is checked against `L`.
 | poisson | `load.type: poisson`, `data.type: shareGPT` | dataset; I ≈ 400 / O ≈ 200 for the math | rate = {0.25, 0.5, 0.75, 0.9, 1.0, 1.1} × λmax, 180 s each |
 | sweep | `load.type: constant` + `load.sweep` | ShareGPT | inference-perf picks rates: `type: linear`, `num_stages: 8`, `stage_duration: 120`, `timeout: 60`. Capacity sets only client sizing and timeout. For exploration, not for comparison. |
 | shared-prefix | `load.type: poisson`, `data.type: shared_prefix` | `num_groups` = 6 × R; `system_prompt_len` such that groups × len ≤ 0.2 × R × K (cap 10,000); `question_len` 2,500; `num_prompts_per_group` 20; `output_len` 1,024 | rate = {0.25, 0.5, 0.75, 1.0, 1.25} × λmax, 180 s each |
-| replay (default: synthetic) | `load.type: concurrent`, `data.type: conversation_replay`, `seed` = suite seed | `shared_system_prompt_len` 2,000; `dynamic_system_prompt_len` normal mean 1,000 (max 2,000); `turns_per_conversation` normal 4–16, mean 10; `input_tokens_per_turn` lognormal mean 300 (max 800); `output_tokens_per_turn` lognormal mean 300 (max 600); no tool latency | `concurrency_level` (= active conversations) = {0.25, 0.5, 0.75, 1.0, 1.2} × Cmax, with I = mean context ≈ system + (mean turns / 2) × (in + out) and O = output mean. `num_requests` = 10 × concurrency per stage. `num_conversations` = max(largest stage concurrency, largest stage `num_requests` ÷ mean turns). 0.7.1 requires concurrency ≤ conversations, and a pool any smaller would reuse blueprints within a stage, which inflates prefix-cache hits |
+| replay (synthetic) | `load.type: concurrent`, `data.type: conversation_replay`, `seed` = suite seed; shape from the preset (see [Replay presets](#replay-presets)) | per preset | `concurrency_level` (= active calls/conversations) = {0.25, 0.5, 0.75, 1.0, 1.2} × `Calls`, where I = mean context ≈ system + (mean turns / 2) × (in + out), O = output mean, and `Calls = Cmax × (E2E + think) / E2E` (think = mean `tool_call_latency_sec`; 0 for `-sat`). `num_requests` = 10 × concurrency per stage. `num_conversations` = max(largest stage concurrency, largest stage `num_requests` ÷ mean turns). 0.7.1 requires concurrency ≤ conversations, and a pool any smaller would reuse blueprints within a stage, which inflates prefix-cache hits |
 | replay (`--traces`) | `load.type: trace_session_replay`, `data.type: otel_trace_replay`, **`api: chat`** | any OTel trace directory in GCS (e.g. Exgentic exported from HF), synced by the init container; `use_static_model: true` → served model | `concurrent_sessions` = {0.25, 0.5, 0.75, 1.0} × Cmax with I = overrides `replayContextTokens` (default 16,000); each stage `duration` 300 s plus `max_stage_duration` 600 s (0.7.1), so stages are bounded by time rather than by corpus size |
+
+### Replay presets
+
+A conversation in flight holds a slot during think time without using the GPU, so in-flight LLM requests
+= calls × E2E / (E2E + think). That's why `Calls` above scales `Cmax` by the think-time factor. The `Calls`
+ceiling is the hardware limit; the SLO limit comes earlier, and per-stage goodput shows where.
+
+| Preset | System prompt (shared + per-call) | User turn (mean, range) | Reply (mean, range) | Turns | Think time (`-prod`) | SLO TTFT / TPOT |
+|---|---|---|---|---|---|---|
+| `voicebot-short` | 1,800 + 200 | 20 (5–60) | 40 (15–100) | uniform 5–10 | uniform 2–5 s | 500 ms / 100 ms |
+| **`voicebot-standard`** (default) | 3,600 + 400 | 30 (5–100) | 60 (15–150) | uniform 10–20 | uniform 3–8 s | 500 ms / 100 ms |
+| `voicebot-complex` | 7,200 + 800 | 50 (10–150) | 100 (20–250) | uniform 20–30 | uniform 3–10 s | 500 ms / 100 ms |
+| `agentic` | 2,000 + normal mean 1,000 (max 2,000) | lognormal 300 (max 800) | lognormal 300 (max 600) | normal 4–16, mean 10 | none | 2,000 ms / 100 ms |
+
+- Every voicebot preset renders twice. `-sat` has no think time and measures raw capacity under multi-turn traffic.
+  `-prod` uses the preset's think time and measures calls the deployment carries. Files:
+  `replay-<preset>-<sat|prod>-<target>.yaml`.
+- Voice SLO (my call, overrides `slo.*`): TTFT p95 ≤ 500 ms. TPOT ≤ 100 ms is ample, since speech is ~3–4 tokens/s
+  and 100 ms TPOT gives 10 tokens/s to TTS. The figure that matters for voice is **time to first
+  sentence ≈ TTFT + 15 × TPOT**. inference-perf doesn't report it, so voicebot runs set
+  `report.request_lifecycle.per_request: true` so the later report can compute it. The 30 ms TPOT target
+  suggested for MoE models is unreachable on dense 31B models (Gemma idles at ~46 ms/token) and would read as 0 % goodput.
+- Whether the TTFT SLO can be met depends on prefix-cache hits. A cold prefill of the history costs I / P seconds
+  (Gemma on RTX PRO 6000: 2.8k / 5,287 ≈ 0.54 s, over the SLO before any queueing). This is the case where
+  prefix-aware or session-affine routing should show its biggest effect, so voicebot results are
+  the headline comparison for EPP vs direct.
+- Optional `sessionHeader` (overrides, e.g. `x-session-token`) sets `api.session_token_header_key`, for profiles whose
+  router uses llm-d's session-affinity scorer.
+- The generator refuses a preset whose worst case (largest system prompt + largest turn count × (largest user turn + largest reply))
+  exceeds `L`. All four fit 32k.
+
+### Router comparison matrix (guidance, profiles are a separate task)
+
+The sizing question is usually asked along with "which routing?". Each row is one profile (one profile per
+deployment, as in `pipeline/`), run with the same preset and seed and compared with `inference-perf --analyze`:
+
+| Test | Profile / target | Exists |
+|---|---|---|
+| Prefix cache off, direct | profile variant with `--no-enable-prefix-caching`, `--target direct` | new profile |
+| Prefix cache on, direct | current profile, `--target direct` | yes |
+| llm-d, no cache awareness | router values with a random picker | new `combos/` values + profile |
+| llm-d, KV-cache aware | `optimized-baseline` with **calibrated** `peakPrefillThroughput`; precise-prefix-cache-routing is the stronger variant | approximate yes; precise is new |
+| llm-d, session affinity | router values with the session-affinity scorer + `sessionHeader` | new `combos/` values + profile |
 
 Guards applied to every run (the generator refuses or fixes them, and logs which):
 - `I + O ≤ L` (shared-prefix: prefix + question + output; synthetic replay: worst case = largest system
@@ -219,8 +270,8 @@ Guards applied to every run (the generator refuses or fixes them, and logs which
 - `base_seed` is fixed per suite (default 42) and identical across both targets.
 - `api: completion` (replay: `chat`), `streaming: true`; `server.ignore_eos: true` for random, shared_prefix
   and conversation_replay (exact output lengths).
-- SLO headers `x-slo-ttft-ms` / `x-slo-tpot-ms` on every request, so reports include goodput. Defaults are 2,000 ms and 100 ms;
-  overrides `slo.ttftMs`, `slo.tpotMs`.
+- SLO headers `x-slo-ttft-ms` / `x-slo-tpot-ms` on every request, so reports include goodput. Voicebot presets use
+  their own SLO (above); every other run uses 2,000 ms / 100 ms. Overrides `slo.ttftMs`, `slo.tpotMs`.
 - `server.wait_for: ready`: the run waits for the readiness route before the first request (a 404 through the
   Gateway just skips the wait).
 - `metrics: prometheus` with `google_managed: true` and namespace/cluster filters, only when `MONITORING=gmp`.
@@ -271,5 +322,5 @@ One file per run × target: `ConfigMap <name>-bench-<run>-<target>` (`config.yam
 - Template structure (one skeleton per run, or one base plus per-run yq patches).
 - README for `benchmarks/` (how to measure K once, IAM for the results bucket, apply and delete, mirroring
   the v0.7.1 image, getting a trace corpus such as Exgentic into GCS, and the `--analyze` command for EPP-vs-direct).
-- Whether the session-affinity header (`api.session_token_header_key`) is worth wiring. It only matters if a
-  profile's router config adds llm-d's session-affinity scorer; `optimized-baseline` doesn't have it.
+- The new pipeline profiles for the router comparison matrix (prefix cache off, random picker, session
+  affinity, precise prefix-cache routing). They're a separate task: the suite works with them as soon as they exist.
