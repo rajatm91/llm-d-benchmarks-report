@@ -1,0 +1,263 @@
+# Benchmark suite generator — design
+
+Date: 2026-11-30 · Status: draft for approval
+
+## Intent
+
+Benchmark any deployment from `pipeline/profiles/` with inference-perf **v0.7.1**, in five run types:
+fixed concurrency, Poisson, sweep, shared-prefix (prefix cache), and conversation replay. The load
+for each run is **calculated from the deployment's capacity**, not hand-picked, so a suite for 6 ×
+RTX PRO 6000 and a suite for wide-EP GLM each test the range where that deployment's behaviour
+changes.
+
+Why: the first Gemma 4 31B runs (3 × g4-standard-96, 6 GPUs, with vs without EPP; reports in
+`~/Downloads/LLM-D Benchmark Reports/`) put most stages far past capacity. Poisson 80/160 req/s,
+shared-prefix 4–32 req/s and fixed 192/384 were pure overload (~70 % of runtime). The shared-prefix
+pool (150 × 10k tokens) exceeded what the KV cache could hold next to in-flight work, so the prefix-cache
+result (9 % hits vs a ~64 % ceiling) said little about prefix-aware routing. Loads derived from
+capacity prevent both mistakes.
+
+## Goals
+
+- `benchmarks/generate.sh` renders, from one profile + one env file, ready-to-apply
+  `ConfigMap + Job` YAML per run type, plus a `capacity.json` that records every input and derived number.
+- Stages bracket each run's capacity ceiling (roughly 0.1–1.2 ×), never mostly overload.
+- With-EPP and direct-to-vLLM variants of the same run share seed and stages, so they compare cleanly.
+- Runs are independent: any one file can be `kubectl apply`'d on its own, in any order.
+- Works in the air gap: tokenizer, datasets and traces come from GCS; results go to GCS.
+
+## Non-goals
+
+- A comparison/report generator (a later, separate project). Until then: inference-perf's own
+  `inference-perf --analyze <dir-epp> <dir-direct> -u <out> --analyze-labels EPP Direct --analyze-latency-stat p95`
+  draws the comparison charts, and every stage also writes a BR0.2 partial (the llm-d standard report
+  format) that the later project can build on.
+- Applying, watching or cleaning up Jobs (`kubectl apply/delete -f` is the interface).
+- The `llmdbenchmark` CLI (needs `curl | bash`, `sudo`, a run-time clone: not air-gap friendly).
+- Sweep results feeding other runs (runs stay independent).
+- Changing anything under `pipeline/` or writing to a profile.
+
+## Anti-goals (failure even if it "works")
+
+- Silently guessed KV capacity: a wrong `K` scales every stage by the same factor and nothing flags it.
+- Suites that mostly measure queueing (stages far above the ceiling).
+- Client-side caps (workers × per-worker concurrency, timeouts) that limit the offered load, so "offered rate"
+  labels lie (seen in the shared-prefix run: 1.4 req/s sent at "32 req/s").
+- Variant pairs with different seeds or rate grids.
+
+## Constraints
+
+- inference-perf **v0.7.1** (released 2026-11-28). Templates use 0.7.1 field names: `conversation_replay`,
+  `max_stage_duration`, `shared_prefix.max_model_len`, `server.wait_for`. They won't load on v0.7.0, which is what the
+  user's registry has today, so v0.7.1 must be mirrored. The 0.7.1 accounting fixes matter for EPP analysis: a 200 with
+  an error or empty payload counts as a failure (#744), and requests dropped or cancelled at stage teardown are reported (#859, #905).
+- Model weights, tokenizer, datasets and trace files live in **GCS**. No Hugging Face access.
+- `pipeline/lib/profile.sh` rejects unknown profile keys, so benchmark settings can't go in a profile.
+- Tools available wherever `pipeline/` runs: bash, yq v4, python3 (stdlib only, like `pipeline/lib/helpers.py`),
+  kubectl. No new dependencies.
+
+## Approaches considered
+
+| | Approach | Trade-off | Decision |
+|---|---|---|---|
+| Load numbers | **A. Calculated** from profile + measured capacity, with overrides | No hand math; trusts approximate ceilings (validated below) | **Chosen** |
+| | B. Literal numbers per profile | Full control; hand math per profile, goes stale | Rejected |
+| | C. Sweep first, others relative to it | Adapts to measured capacity; runs depend on each other | Rejected (independence) |
+| Generator build | 1. bash + awk + yq | Pipeline-pure; float math and guards unreadable and untestable | Rejected |
+| | **2. bash wrapper + Python stdlib (math) + yq (YAML)** | Readable, testable formulas; two languages (the pipeline already has both) | **Chosen** |
+| | Python + PyYAML / Helm / kustomize / Go CLI | New air-gap dependency / no arithmetic / build step | Rejected |
+| Harness wrapper | **Plain Job + ConfigMap** (upstream `guides/models/*/inference-perf.yaml` shape) | Fits the pipeline's render-and-apply style | **Chosen** |
+| | `llmdbenchmark` CLI | Standard report format, Prism; not air-gap friendly | Rejected |
+| Conversation replay | **0.7.1 `conversation_replay`** (synthetic, seeded) + optional OTel `--traces` for any real corpus | No corpus needed; context size known up front; real traces still possible | **Chosen** |
+| | Convert ShareGPT multi-turn to OTel traces | Real text; needs a converter plus corpus stats; ShareGPT loader only uses turns 0–1 | Rejected |
+
+## Layout (decided)
+
+```
+llm-d-benchmarks-report/
+├── pipeline/                      # unchanged
+└── benchmarks/
+    ├── generate.sh                # entry point
+    ├── capacity.py                # inputs → ceilings → stages (stdlib only); self-check in __main__
+    ├── templates/
+    │   ├── fixed.yaml  poisson.yaml  sweep.yaml  shared-prefix.yaml  replay.yaml   # inference-perf config skeletons
+    │   └── job.yaml               # ConfigMap + Job (+ direct Service) skeleton
+    ├── overrides/                 # optional, hand-written: <deployment-name>.yaml
+    └── suites/                    # GENERATED, committed to git, never hand-edited
+        └── <deployment-name>/
+            ├── capacity.json
+            ├── fixed-epp.yaml   fixed-direct.yaml
+            ├── poisson-epp.yaml poisson-direct.yaml
+            └── ...                # one file per run × target
+```
+
+`suites/` is committed so a profile change shows up as a reviewable load diff, and an air-gapped jump host
+needs only `kubectl`.
+
+## CLI (decided)
+
+```
+benchmarks/generate.sh -e <env> <path/to/profile.yaml>
+    [--run fixed|poisson|sweep|shared-prefix|replay]...   # default: all five
+    [--target epp|direct]                                 # default: both
+    [--kv-tokens N] [--max-seqs N] [--endpoint URL]       # pins; see "Inputs"
+    [--traces gs://...]                                   # replay: use this OTel trace corpus instead of synthetic
+```
+
+Run a test: `kubectl apply -f benchmarks/suites/<name>/poisson-epp.yaml`.
+
+## Inputs
+
+Two sources, both produced by the pipeline itself, so names and defaults match the deploy exactly and
+there is no second profile parser:
+
+- `pipeline/deploy.sh -e <env> <profile> --env`: `NAME`, `NAMESPACE`, `MODEL`, `MS_ARGS_JSON`,
+  `KV_GPU_TOKENS`, `GATEWAY_NAME/NAMESPACE`, `GATEWAY_TIMEOUT`, `SERVICE_ACCOUNT`, `MONITORING`.
+- `pipeline/deploy.sh -e <env> <profile> --dry-run` → `.build/<name>/{modelserver,router}.yaml`. This is the only
+  place where values that come from the llm-d guide overlay at `LLMD_REF` are resolved (8 of 12 profiles
+  don't set `replicas`). It needs network access or `pipeline/.cache`, like `pipeline/test.sh`. From the render:
+  replicas (Deployment `.spec.replicas`; LWS replicas × DP ranks), the model GCS URI (the `MODELS` env of the
+  `fetch-model` init container), the downloader image (that init container's image, digest-pinned and already
+  mirrored), and `peakPrefillThroughput` (router.yaml).
+
+| Symbol | Meaning | Source, first hit wins |
+|---|---|---|
+| `R` | router endpoints (replicas; DP ranks on wide-EP) | overrides `replicas` → render |
+| `K` | KV tokens per endpoint | `--kv-tokens` → `overrides/<name>.yaml: kvTokens` → live `deploy.sh --kv-cache` → profile `modelserver.kvCache.gpuTokens` → **refuse** |
+| `S` | max running sequences per endpoint | `--max-seqs` → overrides `maxSeqs` → `--max-num-seqs` in profile args → live vLLM log → **refuse** |
+| `P` | prefill tokens/s per endpoint | overrides `prefillTps` → `peakPrefillThroughput` in the rendered router.yaml → plugin default 15928 **with a warning** that λmax may be ~3× high (the guide default was measured on H100) |
+| `L` | context limit | `--max-model-len` in profile args |
+| `T` | decode s/token at saturation | overrides `tpot`, default **0.08** |
+
+**P/D deployments.** Two pools, so the inputs come per pool: `R_d, K_d, S_d` from decode (it holds the in-flight
+requests) and `R_p` from prefill, with `P` per prefill endpoint. `Cmax = R_d × min(K_d/(I+O), S_d)` and
+`λmax = min(Cmax / E2E, R_p × P / I)`. `--kv-tokens`/`--max-seqs` pin the decode values; overrides can set
+`prefill:`/`decode:` separately. Live reads use the pod role label.
+
+Live reads (K, S) happen only if the env's cluster is reachable. Measured beats recorded, which is why live
+comes before the profile: `gemma-4-31b-pd-tiered-g4-gke` holds `config.json` estimates
+(`pipeline/docs/fine-tuning.md:88`), which badly understate Gemma's KV (sliding-window layers). P/D
+deployments: K and S from the prefill pod, as `--kv-cache` already reports. `capacity.json` records the source of every input
+(`"kvSource": "flag" | "overrides" | "live <ts>" | "profile"`). The profile is never written.
+
+Refusal message names the fix, e.g.:
+```
+no KV capacity for gemma-4-31b-it-g4-384-vllm: deploy it and rerun, or pass --kv-tokens N
+(pipeline/deploy.sh -e dev profiles/gemma-4-31b-g4-384-gke.yaml --kv-cache prints it)
+```
+
+New env-file settings (read by `generate.sh` from the same `-e` file; `pipeline/` ignores them):
+
+| Setting | Use |
+|---|---|
+| `INFERENCE_PERF_IMAGE` | e.g. `<registry>/inference-perf:v0.7.1` |
+| `BENCH_RESULTS_GCS_URI` | results root, e.g. `gs://<bucket>/benchmarks` |
+| `BENCH_DATASET_GCS_URI` | ShareGPT JSON (poisson, sweep) |
+| `BENCH_TRACE_GCS_URI` | optional default OTel trace directory for replay; `--traces` wins |
+
+## Capacity model
+
+Per run, from its workload shape (mean input `I`, mean output `O`):
+
+```
+Cmax = R × min(K / (I + O), S)          # concurrent requests the deployment holds
+E2E  = I / P + O × T                    # seconds per request at saturation
+λmax = Cmax / E2E                       # req/s ceiling (Little's law)
+```
+
+Checked against the g4-96 runs (R = 6, K ≈ 300k from running × context ÷ KV occupancy, P = 5287):
+
+| Run | Shape | Predicted | Measured |
+|---|---|---|---|
+| fixed | 10k / 2k random | Cmax ≈ 150; λmax ≈ 0.88 | knee between 96 and 192; 0.86 req/s at saturation |
+| shared-prefix | 12.5k prompt / 1,024 out | λmax ≈ 1.2 (T ≈ 0.10) | ~1.0–1.1 req/s succeeded |
+| poisson/sweep | ShareGPT ~400 / ~200 | λmax ≈ 24 with S ≈ 56 | knee 24 (direct) – 28 (EPP) |
+
+ShareGPT is **S-limited**, not K-limited: running stopped at ~56/pod with KV at ~46 %. Without `S`, λmax
+comes out ~5× too high. `T` rises with context (≈ 0.07 short, ≈ 0.08–0.10 at 10k+). The 0.08 default is a
+calibration knob (overrides `tpot`), not a law. `capacity.py`'s self-check asserts these three rows within
+±30 %.
+
+## Run types
+
+Defaults for each run type, all overridable in `overrides/<name>.yaml` under `runs.<type>`. Default shapes match the first Gemma runs, so
+results stay comparable with them. Every stage list is deduplicated, integers are rounded to at least 1, and every
+shape is checked against `L`.
+
+| Run | inference-perf | Shape (default) | Stages |
+|---|---|---|---|
+| fixed | `load.type: concurrent`, `data.type: random` | I 10,000 / O 2,000 fixed | concurrency = {0.1, 0.25, 0.5, 0.75, 1.0, 1.2} × Cmax; `num_requests` = 5 × concurrency |
+| poisson | `load.type: poisson`, `data.type: shareGPT` | dataset; I ≈ 400 / O ≈ 200 for the math | rate = {0.25, 0.5, 0.75, 0.9, 1.0, 1.1} × λmax, 180 s each |
+| sweep | `load.type: constant` + `load.sweep` | ShareGPT | inference-perf picks rates: `type: linear`, `num_stages: 8`, `stage_duration: 120`, `timeout: 60`. Capacity sets only client sizing and timeout. For exploration, not for comparison. |
+| shared-prefix | `load.type: poisson`, `data.type: shared_prefix` | `num_groups` = 6 × R; `system_prompt_len` such that groups × len ≤ 0.2 × R × K (cap 10,000); `question_len` 2,500; `num_prompts_per_group` 20; `output_len` 1,024 | rate = {0.25, 0.5, 0.75, 1.0, 1.25} × λmax, 180 s each |
+| replay (default: synthetic) | `load.type: concurrent`, `data.type: conversation_replay`, `seed` = suite seed | `shared_system_prompt_len` 2,000; `dynamic_system_prompt_len` normal mean 1,000 (max 2,000); `turns_per_conversation` normal 4–16, mean 10; `input_tokens_per_turn` lognormal mean 300 (max 800); `output_tokens_per_turn` lognormal mean 300 (max 600); no tool latency | `concurrency_level` (= active conversations) = {0.25, 0.5, 0.75, 1.0, 1.2} × Cmax, with I = mean context ≈ system + (mean turns / 2) × (in + out) and O = output mean. `num_conversations` = the largest stage concurrency (0.7.1 requires concurrency ≤ conversations); `num_requests` = 10 × concurrency per stage |
+| replay (`--traces`) | `load.type: trace_session_replay`, `data.type: otel_trace_replay`, **`api: chat`** | any OTel trace directory in GCS (e.g. Exgentic exported from HF), synced by the init container; `use_static_model: true` → served model | `concurrent_sessions` = {0.25, 0.5, 0.75, 1.0} × Cmax with I = overrides `replayContextTokens` (default 16,000); each stage `duration` 300 s plus `max_stage_duration` 600 s (0.7.1), so stages are bounded by time rather than by corpus size |
+
+Guards applied to every run (the generator refuses or fixes them, and logs which):
+- `I + O ≤ L` (shared-prefix: prefix + question + output; synthetic replay: worst case = largest system
+  prompt + largest turn count × (largest input + largest output)). Refuse if violated. Also set
+  `shared_prefix.max_model_len` and the conversation-replay ceiling to `L` (0.7.1 defaults both to 225,000).
+- `load.request_timeout` < `gateway.timeoutSec` (default timeout = `gateway.timeoutSec − 60`). This avoids the
+  load-balancer-cuts-first race behind the "incomplete payload" errors at ~898 s. If `2 × E2E` (a request
+  that waits one full turn above the ceiling) exceeds the timeout, the generator drops the stages above
+  1.0× and logs the `gateway.timeoutSec` that would keep them. Example: fixed 10k/2k needs ~330 s, and the chart
+  default is 300 s. The generator doesn't shrink shapes silently; that is an override.
+- `num_workers × worker_max_concurrency ≥ 1.5 × (peak stage rate × E2E, or peak concurrency)`, so the client never
+  caps the send rate.
+- `base_seed` is fixed per suite (default 42) and identical across both targets.
+- `api: completion` (replay: `chat`), `streaming: true`; `server.ignore_eos: true` for random, shared_prefix
+  and conversation_replay (exact output lengths).
+- SLO headers `x-slo-ttft-ms` / `x-slo-tpot-ms` on every request, so reports include goodput. Defaults are 2,000 ms and 100 ms;
+  overrides `slo.ttftMs`, `slo.tpotMs`.
+- `server.wait_for: ready`: the run waits for the readiness route before the first request (a 404 through the
+  Gateway just skips the wait).
+- `metrics: prometheus` with `google_managed: true` and namespace/cluster filters, only when `MONITORING=gmp`.
+
+## Targets
+
+- **epp**: `server.base_url` = `--endpoint`, else the live Gateway address
+  (`kubectl get gateway <GATEWAY_NAME> -n <GATEWAY_NAMESPACE> -o jsonpath='{.status.addresses[0].value}'`).
+  Refuse if neither is available.
+- **direct**: the file also contains a ClusterIP Service `<name>-direct` selecting
+  `llm-d.ai/deployment=<name>`, port 8000 (the vLLM container port). `base_url: http://<name>-direct:8000`.
+  kube-proxy spreads requests, which matches the "without EPP" variant. P/D has no meaningful direct
+  target (a request needs both halves), so P/D profiles render epp only and say so.
+
+## Job
+
+One file per run × target: `ConfigMap <name>-bench-<run>-<target>` (`config.yaml`), a `Job` with the same name
+(`backoffLimit: 0`), and the direct Service when needed.
+
+- `serviceAccountName: $SERVICE_ACCOUNT` (Workload Identity; needs read on the model, dataset and trace buckets, and
+  write on `BENCH_RESULTS_GCS_URI`, which is a one-time IAM step documented in the README).
+- Init container (the render's `fetch-model` image): `gcloud storage rsync` of the model folder **excluding** weight files
+  (`*.safetensors`, `*.bin`, `*.pt`, `*.gguf`) into `/data/tokenizer`. Only tokenizer and config files arrive, a few MB, so
+  the Job fits on a CPU node. Plus the ShareGPT file (poisson, sweep) or the trace directory (`--traces` replay)
+  into `/data/...` when the run needs it. Synthetic replay, fixed and shared-prefix need only the tokenizer.
+- Main container `$INFERENCE_PERF_IMAGE`: `inference-perf --config_file /etc/config/config.yaml`, with env
+  `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`. `tokenizer.pretrained_model_name_or_path: /data/tokenizer`.
+- Results: `storage.google_cloud_storage` →
+  `<BENCH_RESULTS_GCS_URI>/<name>/<run>/<target>/<timestamp>/`. inference-perf writes its native lifecycle and
+  Prometheus reports and the per-stage BR0.2 partials there. The generator also embeds `capacity.json` in the ConfigMap, and the Job copies it
+  next to the results, so a results folder explains its own stages.
+
+## Testing
+
+- `python3 benchmarks/capacity.py`: assert-based self-check of the formulas against the three g4-96 rows above,
+  plus the guards (refuses I + O > L, timeout ordering, dedup and rounding).
+- `benchmarks/test.sh`: renders every profile in `pipeline/profiles/` with `--kv-tokens 100000 --max-seqs 64
+  --endpoint http://test` (offline; R and P come from the dry-run render using `pipeline/.cache`). It checks that the YAML parses, names are DNS-valid, every stage list is
+  non-empty and ascending, base_url and seed match across the two targets, and the timeout guard holds. About 10 s, like
+  `pipeline/test.sh`.
+
+## Left to the builder
+
+- How `capacity.py` exchanges data with bash and yq (JSON on stdout is the obvious choice).
+- The exact regex for `peakPrefillThroughput` inside `pluginsCustomConfig`, and the live-log parsing for `S`
+  (vLLM's engine config line, or the `--max-num-seqs` default for the image's vLLM version if it isn't logged).
+- How to read DP ranks per endpoint from a wide-EP render.
+- Template structure (one skeleton per run, or one base plus per-run yq patches).
+- README for `benchmarks/` (how to measure K once, IAM for the results bucket, apply and delete, mirroring
+  the v0.7.1 image, getting a trace corpus such as Exgentic into GCS, and the `--analyze` command for EPP-vs-direct).
+- Whether the session-affinity header (`api.session_token_header_key`) is worth wiring. It only matters if a
+  profile's router config adds llm-d's session-affinity scorer; `optimized-baseline` doesn't have it.
