@@ -1,6 +1,6 @@
 # Benchmark suite generator — design
 
-Date: 2026-11-30 · Status: draft for approval
+Date: 2026-11-30 · Status: approved
 
 ## Intent
 
@@ -91,6 +91,7 @@ llm-d-benchmarks-report/
     ├── templates/
     │   ├── fixed.yaml  poisson.yaml  sweep.yaml  shared-prefix.yaml  replay.yaml   # inference-perf config skeletons
     │   └── job.yaml               # ConfigMap + Job (+ direct Service) skeleton
+    ├── envs/                      # <env>.env: benchmark settings (example.env committed)
     ├── overrides/                 # optional, hand-written: <deployment-name>.yaml
     └── suites/                    # GENERATED, committed to git, never hand-edited
         └── <deployment-name>/
@@ -128,8 +129,9 @@ For each profile, run type (and preset) and target, strictly one after another:
    (`llm-d.ai/deployment=<name>`) are all Ready. Skip with `SKIPPED: suite missing/stale` if
    `suites/<name>/` doesn't exist or its `capacity.json` is from a different profile or env (the generator records
    a hash of both). `run.sh` never regenerates or deploys.
-2. **Cold cache** (default; `--no-reset` skips it): `kubectl rollout restart` the model-server Deployment/LWS and
-   wait for Ready. Every run starts with an empty prefix cache. Without this, the second of two runs with the same seed
+2. **Cold cache** (default; `--no-reset` skips it): `kubectl delete pod -l llm-d.ai/deployment=<name>` and wait
+   until the same number of pods are Ready again. This works for every kind of workload; `rollout restart` doesn't support
+   LeaderWorkerSet or DisaggregatedSet. Every run starts with an empty prefix cache. Without this, the second of two runs with the same seed
    (for example `epp` after `direct`) hits prompts cached by the first and looks better than it is. It costs a few
    minutes per run, since weights reload from the node-local cache. A failed restart marks the rest of that
    profile's runs `SKIPPED: reset failed`.
@@ -137,12 +139,13 @@ For each profile, run type (and preset) and target, strictly one after another:
    then `kubectl apply`. Committed suite files keep `BENCH_RESULTS_GCS_URI` as their default destination.
 4. **Wait.** `kubectl wait` for the Job to complete or fail. The deadline is the planned stage time from `capacity.json`
    plus 30 %; if it passes, the Job is deleted and the run recorded as `TIMEOUT`.
-5. **Clean up.** Record the status, save the Job's pod log next to the results (`gcloud storage cp`), and delete the Job and
+5. **Clean up.** Record the status, copy the Job's pod log and `capacity.json` next to the results (`gcloud storage cp`), and delete the Job and
    ConfigMap (and the `-direct` Service after a profile's last direct run). A failed run doesn't stop the batch.
 6. At the end, print a summary table (profile, run, target, status, duration, results path) and write it as
    `gs://<bucket>/<folder>/summary-<timestamp>.json`. The exit code is non-zero if any run failed or timed out.
 
-`run.sh` uploads no results itself: the Job writes to GCS directly, and `run.sh` only sets where.
+The Job writes the benchmark results to GCS directly; `run.sh` only sets where, and adds `capacity.json`, the pod
+log and the batch summary.
 
 ## Inputs
 
@@ -185,7 +188,8 @@ assumption left. `capacity.json` records `"tpotSource": "probe t=0.046 ×1.8"`.
 Live reads (K, S, T) happen only if the env's cluster is reachable. Measured beats recorded, which is why live
 comes before the profile: `gemma-4-31b-pd-tiered-g4-gke` holds `config.json` estimates
 (`pipeline/docs/fine-tuning.md:88`), which badly understate Gemma's KV (sliding-window layers). P/D
-deployments: K and S from the prefill pod, as `--kv-cache` already reports. `capacity.json` records the source of every input
+deployments: K and S from the decode pods (label `llm-d.ai/role: decode`), since they hold the in-flight requests.
+`deploy.sh --kv-cache` prints one line per pod, and the generator takes the smallest decode value. `capacity.json` records the source of every input
 (`"kvSource": "flag" | "overrides" | "live <ts>" | "profile"`). The profile is never written.
 
 Refusal message names the fix, e.g.:
@@ -194,7 +198,10 @@ no KV capacity for gemma-4-31b-it-g4-384-vllm: deploy it and rerun, or pass --kv
 (pipeline/deploy.sh -e dev profiles/gemma-4-31b-g4-384-gke.yaml --kv-cache prints it)
 ```
 
-New env-file settings (read by `generate.sh` from the same `-e` file; `pipeline/` ignores them):
+Benchmark settings live in their own file, `benchmarks/envs/<env>.env`. `pipeline/lib/env.sh` rejects any name in
+`pipeline/envs/<env>.env` that isn't a pipeline setting, so they can't share a file. `-e <env>` loads both: the
+pipeline file through `pipeline/lib/env.sh`'s `env_args` (sourced, unchanged), and then the benchmark file, which rejects
+names other than these:
 
 | Setting | Use |
 |---|---|
@@ -333,18 +340,21 @@ One file per run × target: `ConfigMap <name>-bench-<run>-<target>` (`config.yam
   `run.sh --results` or `BENCH_RESULTS_GCS_URI`. `<loadtype>` is `fixed`, `poisson`, `sweep`, `shared-prefix`, or
   `replay-<preset>-<sat|prod>`. The deployment name, not the model, keeps two profiles serving the same model
   apart (the model ID is in `capacity.json`). The timestamp keeps reruns from overwriting each other. inference-perf writes its native lifecycle and
-  Prometheus reports and the per-stage BR0.2 partials there. The generator also embeds `capacity.json` in the ConfigMap, and the Job copies it
-  next to the results, so a results folder explains its own stages.
+  Prometheus reports and the per-stage BR0.2 partials there. The generator also embeds `capacity.json` in the ConfigMap
+  (key `capacity.json`). `run.sh` sets an explicit timestamp, so it knows the exact folder; it copies `capacity.json` and the
+  pod log there, so a results folder explains its own stages. A Job applied by hand writes to inference-perf's own
+  `{timestamp}` folder, and its `capacity.json` stays in the ConfigMap.
 
 ## Testing
 
 - `python3 benchmarks/capacity.py`: assert-based self-check of the formulas against the three g4-96 rows above,
   plus the guards (refuses I + O > L, timeout ordering, dedup and rounding).
-- `benchmarks/test.sh`: renders every profile in `pipeline/profiles/` with `--kv-tokens 100000 --max-seqs 64
-  --tpot 0.05 --endpoint http://test`. It also runs `run.sh --dry-run`, which prints the plan (order, patched results
-  paths, deadlines) without touching a cluster, for a two-profile batch. (offline; R and P come from the dry-run render using `pipeline/.cache`). It checks that the YAML parses, names are DNS-valid, every stage list is
-  non-empty and ascending, base_url and seed match across the two targets, and the timeout guard holds. About 10 s, like
-  `pipeline/test.sh`.
+- `benchmarks/test.sh`: renders every profile in `pipeline/profiles/` offline with `--kv-tokens 100000 --max-seqs 64
+  --tpot 0.05 --endpoint http://test`; R and P come from the dry-run render using `pipeline/.cache`. It checks
+  that the YAML parses, names are DNS-valid, every stage list is non-empty and ascending, base_url and seed match
+  across the two targets, and the timeout guard holds. It also runs `run.sh --dry-run`, which prints the plan (order,
+  patched results paths, deadlines) without touching a cluster, for a two-profile batch. Live paths (K, S, T, endpoint,
+  run.sh's apply/wait/reset) run against a stub `kubectl` on `PATH`. Takes about 10 s, like `pipeline/test.sh`.
 
 ## Left to the builder
 
