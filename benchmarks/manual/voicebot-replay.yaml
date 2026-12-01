@@ -2,10 +2,9 @@
 #
 # Workload: 425k calls/month, 10 h/day x 18 days -> 0.656 calls/s (2,361/h).
 #   System prompt 14k (13.5k shared + ~0.5k per call), user 100-150 tok/turn, reply 25-150 tok/turn.
-# GPU demand is turns/s = calls/s x turns per call: 3.94 at 6 turns (avg), ~5.9 in a 1.5x peak hour.
-# Short replies: generation is ~2-4 s per turn, so a call spends most of its time in the pause
-#   (bot speaking + user speaking). Turns/s from N call slots ~= N / (~3 s + mean pause 37.5 s) = N / 40.
-#   The ladder is sized in turns/s: 45 calls ~1.1, 160 ~3.9 (avg demand), 240 ~5.9 (peak), 360 ~9, 540 ~13.
+# Turn cycle = LLM request (~1-4.5 s for 25-150 tokens) + pause 0-4 s (the caller starts talking before
+#   the bot's audio ends) ~= 5 s. Little's law: 45 calls / 0.656 calls/s = 69 s per call -> ~14 turns per call.
+# GPU demand: turns/s = calls / cycle = 45 / 5 = ~9 turns/s average, ~14 in a 1.5x peak hour (70 calls).
 # Route: run through the EPP gateway. The direct Service spreads turns round-robin, so 7 of 8 turns land
 #   on a pod without the conversation's history and re-read it.
 # Context: turn n needs at most 14,000 + n x (150 + 150) tokens -> 20 turns = 20,000. Synthetic text
@@ -52,7 +51,7 @@ data:
                                       # + 200 fits; without it the client never trims (default 225,000).
                                       # Trimming shifts the history and breaks the prefix cache, so keep it
                                       # equal to the server limit, never lower.
-        num_conversations: 1800       # >= largest concurrency_level (540) and >= 10,800 requests / ~6 turns
+        num_conversations: 500        # >= largest concurrency_level (160) and >= 6,400 requests / ~14 turns
         shared_system_prompt_len: 13500
         dynamic_system_prompt_len:    # per-call part of the 14k prompt (customer data, etc.)
           type: uniform
@@ -61,9 +60,9 @@ data:
         turns_per_conversation:
           type: normal
           min: 2
-          max: 20                     # your max; mean 6 is an assumption: replace with the production average
-          mean: 6
-          std_dev: 3
+          max: 20                     # your max
+          mean: 14                    # from Little's law (69 s call / 5 s cycle); replace with the production mean
+          std_dev: 4
         input_tokens_per_turn:
           type: uniform
           min: 100
@@ -72,23 +71,23 @@ data:
           type: uniform
           min: 25
           max: 150
-        tool_call_latency_sec:        # gap between bot reply and next user turn: bot speaking (25-150 tok ~ 8-45 s)
-          type: uniform               # + user speaking; replace with the gap measured in call logs.
-          min: 15                     # Keeps the call's slot, so concurrency_level == concurrent calls.
-          max: 60
+        tool_call_latency_sec:        # gap from end of the LLM reply to the next LLM request: 0-4 s, because the
+          type: uniform               # caller starts speaking before the bot's audio ends (barge-in).
+          min: 0                      # Keeps the call's slot, so concurrency_level == concurrent calls.
+          max: 4
 
     load:
       type: concurrent
       stages:                         # concurrent calls; per pod on 8 replicas in ()
-                                      # num_requests = 20 x concurrency: ~20 turns = ~3.3 conversations per slot,
+                                      # num_requests = 40 x concurrency: ~40 turns = ~2.9 conversations per slot,
                                       # so most of each stage runs with slots out of step (realistic mix)
-        - {concurrency_level: 45, num_requests: 900}      # ~1.1 turns/s  stated 40-45 concurrent calls
-        - {concurrency_level: 160, num_requests: 3200}    # ~3.9 turns/s  average demand (6 turns/call)
-        - {concurrency_level: 240, num_requests: 4800}    # ~5.9 turns/s  1.5x peak hour
-        - {concurrency_level: 360, num_requests: 7200}    # ~9   turns/s  headroom
-        - {concurrency_level: 540, num_requests: 10800}   # ~13  turns/s  ~ average demand at 20 turns/call
+        - {concurrency_level: 25, num_requests: 1000}     # ~5  turns/s  low load
+        - {concurrency_level: 45, num_requests: 1800}     # ~9  turns/s  average (stated 40-45 calls)
+        - {concurrency_level: 70, num_requests: 2800}     # ~14 turns/s  1.5x peak hour
+        - {concurrency_level: 110, num_requests: 4400}    # ~22 turns/s  headroom
+        - {concurrency_level: 160, num_requests: 6400}    # ~32 turns/s  find the limit
       num_workers: 8
-      worker_max_concurrency: 104     # 8 x 104 = 832 >= 1.5 x 540 call slots
+      worker_max_concurrency: 30      # 8 x 30 = 240 >= 1.5 x 160 call slots
       request_timeout: 840            # gateway timeoutSec 900 - 60
       base_seed: 42
 
@@ -97,7 +96,7 @@ data:
         summary: true
         per_stage: true
         per_request: true             # exact SLO pass rates (goodput) per request
-        per_request_fields:           # timings only: raw ~18k-token prompts x 26,900 requests would be GBs
+        per_request_fields:           # timings only: raw ~18k-token prompts x 16,400 requests would be GBs
           request: false
           response: false
           info: false
