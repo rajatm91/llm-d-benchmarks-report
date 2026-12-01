@@ -60,6 +60,7 @@ The cluster needs a few things in place first (GPU nodes, a Gateway, the Inferen
 | `./bundle.sh [profiles...]` | Air gap: cache guides, charts and CRDs, lock image digests, write the mirror list, pack a tarball | internet |
 | `./install-lws.sh` | Air gap: install LeaderWorkerSet from the bundle | cluster |
 | `docs/check-guide.sh` | Check every YAML sample in `docs/guides/` against the pipeline | network or `.cache/` |
+| `docs/serve.sh [port]` | Open these docs rendered in the browser, with search (`http://127.0.0.1:8000`) | internet (docsify CDN) |
 
 All of them take `--env-file <env>` (or `-e`), which loads `envs/<env>.env` or a path.
 
