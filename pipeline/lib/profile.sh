@@ -20,6 +20,7 @@ DRAFT_MODEL=""                 # HF id of a draft / EAGLE model for speculative 
 SPEC_CONFIG='{"num_speculative_tokens": 5}'   # vLLM --speculative-config; "model" is filled from DRAFT_MODEL
 MS_ARGS_JSON='[]'; MS_TP=""; MS_REPLICAS=""   # modelserver.args / tensorParallel / replicas
 MS_IMAGE=""                    # modelserver.image: replaces the overlay's vLLM image
+MS_ENV_JSON='{}'               # modelserver.env: env vars on the vLLM containers
 KV_GPU_TOKENS=""; KV_BYTES_PER_TOKEN=""   # modelserver.kvCache: sizes the router's fixed prefix indexes (render.sh)
 
 # ---- environment (the same for every profile; envs/<env>.env or Jenkins) ------------
@@ -45,7 +46,7 @@ load_profile() {
   local bad
   bad=$(yq -N '(keys - ["model","modelAlias","strategy","draftModel","speculativeConfig",
                         "modelserver","router","gateway","weights","llmdRef","waitTimeout"])
-    + ((.modelserver // {}) | keys - ["overlay","components","patches","args","tensorParallel","replicas","image","kvCache"] | map("modelserver." + .))
+    + ((.modelserver // {}) | keys - ["overlay","components","patches","args","tensorParallel","replicas","image","env","kvCache"] | map("modelserver." + .))
     + ((.modelserver.kvCache // {}) | keys - ["gpuTokens","bytesPerToken"] | map("modelserver.kvCache." + .))
     + ((.router // {}) | keys - ["mode","values","set","chartVersion"] | map("router." + .))
     + ((.gateway // {}) | keys - ["provider","name","namespace","baseModel","timeoutSec"] | map("gateway." + .))
@@ -60,6 +61,7 @@ load_profile() {
       ["COMPONENTS", (.modelserver.components | select(. != null) | join(" "))],
       ["PATCHES", (.modelserver.patches | select(. != null) | join(" "))],
       ["MS_ARGS_JSON", (.modelserver.args | select(. != null) | @json)],
+      ["MS_ENV_JSON", (.modelserver.env | select(. != null) | @json)],
       ["MS_TP", .modelserver.tensorParallel], ["MS_REPLICAS", .modelserver.replicas], ["MS_IMAGE", .modelserver.image],
       ["KV_GPU_TOKENS", .modelserver.kvCache.gpuTokens], ["KV_BYTES_PER_TOKEN", .modelserver.kvCache.bytesPerToken],
       ["ROUTER_MODE", .router.mode], ["ROUTER_CHART_VERSION", .router.chartVersion],
@@ -78,6 +80,8 @@ load_profile() {
   [[ -z $DRAFT_MODEL || $DRAFT_GCS_URI == gs://?* ]] || die "weights.draftGcsUri is required with draftModel: gs:// folder of $DRAFT_MODEL's files (got '$DRAFT_GCS_URI')"
   [[ -n $DRAFT_MODEL || -z $DRAFT_GCS_URI ]] || die "weights.draftGcsUri is set but draftModel is not"
   [[ $(yq '.speculativeConfig.model == null' "$PROFILE") == true ]] || die "set the draft with draftModel, not speculativeConfig.model"
+  [[ $(yq '(.modelserver.env // {}) | ((tag == "!!map") and ([.[] | select(tag == "!!map" or tag == "!!seq")] | length == 0))' "$PROFILE") == true ]] ||
+    die "modelserver.env must be a map of NAME: value (scalars), e.g. {VLLM_LOGGING_LEVEL: DEBUG}"
   SPEC_SET=$(yq '.speculativeConfig != null' "$PROFILE")
   : "${MODEL:?}" "${STRATEGY:?profile must set STRATEGY}" "${MODELSERVER_OVERLAY:?}"
 
@@ -99,7 +103,7 @@ slug() { tr '[:upper:]' '[:lower:]' <<<"$1" | sed -E 's/[^a-z0-9]+/-/g; s/^-+//;
 print_env() {
   local v
   for v in NAME NAMESPACE SERVICE_ACCOUNT ROUTER_SERVICE_ACCOUNT MONITORING MODEL STRATEGY ENGINE MODEL_GCS_URI DRAFT_MODEL DRAFT_GCS_URI SPEC_CONFIG MODELSERVER_OVERLAY COMPONENTS PATCHES \
-           ROUTER_MODE ROUTER_VALUES MS_TP MS_REPLICAS MS_ARGS_JSON MS_IMAGE KV_GPU_TOKENS KV_BYTES_PER_TOKEN SPEC_SET GATEWAY_PROVIDER GATEWAY_NAME GATEWAY_NAMESPACE \
+           ROUTER_MODE ROUTER_VALUES MS_TP MS_REPLICAS MS_ARGS_JSON MS_ENV_JSON MS_IMAGE KV_GPU_TOKENS KV_BYTES_PER_TOKEN SPEC_SET GATEWAY_PROVIDER GATEWAY_NAME GATEWAY_NAMESPACE \
            BASE_MODEL GATEWAY_TIMEOUT LLMD_REF WAIT_TIMEOUT SMOKE_IMAGE; do
     printf '%s=%q\n' "$v" "${!v}"
   done

@@ -100,6 +100,13 @@ swap_model() {
     die "could not drop $up-specific flags (space-separated list args?); use modelserver.patches"
 }
 
+# modelserver.env. After add_weights_fetch, so a profile value wins over the offline HF_* settings.
+set_vllm_env() {
+  [[ $MS_ENV_JSON != "{}" ]] || return 0
+  log "vLLM env: $(yq -p=json -o=json -I=0 'keys' <<<"$MS_ENV_JSON")"
+  ENV=$MS_ENV_JSON yq_edit vllm-env "$MS"
+}
+
 # modelserver.tensorParallel / replicas. Aggregated overlays only; P/D and wide-EP size per role via patches.
 set_size() {
   [[ -n $MS_TP || -n $MS_REPLICAS ]] || return 0

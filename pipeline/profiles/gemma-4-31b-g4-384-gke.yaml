@@ -13,6 +13,8 @@ llmdRef: 378b42d18dabe0b9c4ced4e6f3670d93b52db08e   # llm-d/llm-d tag v1.0.0
 modelserver:
   overlay: guides/optimized-baseline/modelserver/gpu/vllm/base
   image: docker.io/vllm/vllm-openai:v0.34.0
+  # env:                                 # env vars on the vLLM container
+  #   VLLM_LOGGING_LEVEL: DEBUG
   tensorParallel: 1                       # BF16 weights ~62.5 GB fit on the 96 GB GPU
   replicas: 8                             # 1 node x 8 GPUs / tensorParallel 1
   args:

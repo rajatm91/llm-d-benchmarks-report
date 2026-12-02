@@ -134,6 +134,7 @@ modelserver:
   tensorParallel: <overlay's>
   replicas: <overlay's>
   image: <overlay's>
+  env: {}
   kvCache: {gpuTokens: <unset>, bytesPerToken: <unset>}
 router:
   values: []
@@ -174,6 +175,7 @@ waitTimeout: 60m
 | `tensorParallel` | overlay's | Aggregated overlays (baseline, tiered) only. Sets `--tensor-parallel-size` and the GPU requests and limits. P/D and wide-EP stop the render: use `patches`. |
 | `replicas` | overlay's | Aggregated overlays only. Replicas = nodes × GPUs per node ÷ `tensorParallel`. |
 | `image` | overlay's | A newer or older vLLM. Only containers that run `vllm serve` change. Needs a tag or digest; air-gapped, re-run `bundle.sh` for the profile. |
+| `env` | `{}` | Env vars on the containers that run `vllm serve`, as `NAME: value` (e.g. `VLLM_LOGGING_LEVEL: DEBUG`). Replaces a name the overlay or the weights fetch already sets (`HF_HUB_OFFLINE`, ...); sidecars keep theirs. Values become strings. vLLM only warns on an unknown `VLLM_*` name (a typo is silent unless `args` has `--fail-on-environ-validation`); check the startup log. |
 | `kvCache.gpuTokens` | | Sizes a fixed-size router prefix index that covers GPU blocks (`combos/pd-tiered-cpu`, GLM-5.2): vLLM's `GPU KV cache size: N tokens`, per router endpoint. |
 | `kvCache.bytesPerToken` | | Sizes a router prefix index that covers a CPU KV tier: KV bytes per token for the whole model. Unset values → the render warns and keeps the values file's number. Every deploy prints both, measured; see [fine-tuning.md](fine-tuning.md). |
 
