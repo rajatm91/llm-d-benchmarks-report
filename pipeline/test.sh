@@ -121,6 +121,21 @@ for p in profiles/pd-gke.yaml profiles/wide-ep-pd-tiered-glm-agentgateway.yaml; 
   done < "$T/after"
 done
 echo "ok  modelserver.image overrides only vLLM containers"
+# modelserver.env: set on vLLM containers only, replacing a name the render already sets (HF_HUB_OFFLINE)
+envs() { yq -N '.. | select(tag == "!!map" and has("containers")) | ((.initContainers // [])[], .containers[]) | .name + " " + ([(.env // [])[] | select(.name == "VLLM_TEST_X" or .name == "HF_HUB_OFFLINE") | .name + "=" + .value] | join(","))' "$1"; }
+for p in profiles/pd-gke.yaml profiles/wide-ep-pd-tiered-glm-agentgateway.yaml; do
+  n=$(./deploy.sh "$p" --name)
+  yq '.modelserver.env = {"VLLM_TEST_X": 1, "HF_HUB_OFFLINE": "0"}' "$p" > "$T/env.yaml"
+  ./deploy.sh "$T/env.yaml" --dry-run >/dev/null 2>&1 || fail "$n" "render with modelserver.env failed"
+  vllm=$(yq -N "$VLLM_POD | .containers[] | select($VLLM_CTR) | .name" ".build/$n/modelserver.yaml" | sort -u)
+  while read -r c e; do
+    if grep -qx "$c" <<<"$vllm"; then [[ $e == "VLLM_TEST_X=1,HF_HUB_OFFLINE=0" ]] || fail "$n" "vLLM container $c env: $e"
+    else [[ -z $e ]] || fail "$n" "non-vLLM container $c got env: $e"; fi
+  done < <(envs ".build/$n/modelserver.yaml")
+done
+yq '.modelserver.env = ["X=1"]' profiles/pd-gke.yaml > "$T/env.yaml"
+! ./deploy.sh "$T/env.yaml" --dry-run >/dev/null 2>&1 || fail env "modelserver.env as a list should stop the render"
+echo "ok  modelserver.env sets vLLM containers only"
 # model swap on script-form overlays (bash -c "... vllm serve <model> ..."): the id is replaced inside the script
 for p in profiles/tiered-cpu-gke.yaml profiles/wide-ep-gke.yaml; do
   up=$(yq .model "$p")

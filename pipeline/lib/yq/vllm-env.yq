@@ -1,0 +1,5 @@
+# modelserver.env: set on containers that run `vllm serve`; a name the overlay already sets is replaced.
+# env: ENV (JSON map name -> value)
+(strenv(ENV) | from_json) as $e |
+(@VLLM_POD@ | .containers[] | select(@VLLM_CTR@) | .env) |=
+  [(. // [])[] | select(.name as $n | $e | has($n) | not)] + ($e | to_entries | map({"name": .key, "value": (.value | tostring)}))
