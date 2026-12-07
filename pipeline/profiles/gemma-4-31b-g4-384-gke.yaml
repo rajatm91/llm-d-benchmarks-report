@@ -20,6 +20,7 @@ modelserver:
   args:
     - --max-model-len=32768               # ~24 GB left for KV cache; check "GPU KV cache size" in the log
     - --performance-mode=interactivity    # CUDA graph per step size 1-32 tokens (~6 reqs at 4 drafts), then every 8
+    - --language-model-only               # text only: vision/audio encoders not loaded, memory goes to KV cache
     # - --quantization=fp8                # optional: weights ~31 GB -> ~55 GB for KV cache
   env:
     VLLM_USE_RUST_FRONTEND: "1"           # Rust API frontend (vLLM >= v0.34.0; binary must be in the image)
