@@ -20,6 +20,8 @@ modelserver:
   args:
     - --max-model-len=32768               # ~24 GB left for KV cache; check "GPU KV cache size" in the log
     # - --quantization=fp8                # optional: weights ~31 GB -> ~55 GB for KV cache
+  env:
+    VLLM_USE_RUST_FRONTEND: "1"           # Rust API frontend (vLLM >= v0.34.0; binary must be in the image)
 router:
   chartVersion: v1.0.0
   values:
