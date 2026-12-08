@@ -1,0 +1,33 @@
+## Arm E (production): router values for profiles/gemma-4-31b-g4-384-gke.yaml.
+## The optimized-baseline plugin graph (prefix-cache-affinity-filter + token-load-scorer), tuned for
+## general-purpose traffic on 8 x Gemma 4 31B (TP=1) replicas. Checked against llm-d-router v1.0.0 plugin docs.
+## Layer AFTER guides/optimized-baseline/router/optimized-baseline.values.yaml (this replaces its plugins file).
+## Arm E0 (the guide's graph, defaults) is router.values.yaml.
+router:
+  epp:
+    pluginsCustomConfig:
+      optimized-baseline-plugins.yaml: |
+        apiVersion: llm-d.ai/v1
+        kind: EndpointPickerConfig
+        plugins:
+        # Block size and index capacity auto-tuned from the vLLM pods' metrics (autoTune, default).
+        - type: approx-prefix-cache-producer
+        # Real-time in-flight requests and uncached prompt tokens per pod (no metrics scrape lag).
+        - type: inflight-load-producer
+        - type: prefix-cache-affinity-filter
+          parameters:
+            peakPrefillThroughput: 5287
+            maxTTFTPenaltyMs: 1000
+        - type: token-load-scorer
+          parameters:
+            queueThresholdTokens: 16384
+        - type: active-request-scorer
+        schedulingProfiles:
+        - name: default
+          plugins:
+          - pluginRef: prefix-cache-affinity-filter   # no weighted prefix scorer after it (see its docs)
+          - pluginRef: token-load-scorer
+            weight: 1
+          - pluginRef: active-request-scorer
+            weight: 1
+          # max-score-picker is auto-injected
