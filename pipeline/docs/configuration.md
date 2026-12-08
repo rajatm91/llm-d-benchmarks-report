@@ -300,6 +300,7 @@ This repo's components:
 | --- | --- |
 | `combos/pd-tiered-cpu` | P/D + 100 GiB CPU KV tier on prefill. With `combos/pd-tiered-cpu/router.values.yaml`. [Guide 04](guides/04-pd-disaggregation.md). |
 | `combos/g4-pd-sizing` | P/D on 3 × g4-standard-96 without RDMA: decode TP=1, one slice per node, GPU toleration. [Guide 07](guides/07-gemma-pd-tiered-g4.md). |
+| `combos/g4-384-pd-sizing` | P/D on 1 × g4-standard-384: 4 prefill + 4 decode, TP=1, GPU toleration, 64Gi per pod. Used by `profiles/gemma-4-31b-pd-g4-384-gke.yaml`. |
 
 Model-specific components: `guides/models/glm-5-2/modelserver/gpu/vllm/components/{kv-events,no-mtp,offloading-cpu,offloading-tiered}`, `guides/models/deepseek-v4/modelserver/gpu/vllm/components/…`, `guides/modelexpress-p2p/modelserver/gpu/vllm/components/…`.
 
