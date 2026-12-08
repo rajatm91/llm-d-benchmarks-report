@@ -15,7 +15,8 @@
 #   2. Take the last stage with goodput >= 95%. Write fixed stages that cover 0.2 req/s to about two
 #      steps past it (e.g. break at 12 -> 0.2, 2, 4, 8, 10, 12, 14, 16) into gp-chat.yaml,
 #      gp-shared-prefix.yaml and gp-heavy-tail.yaml (heavy-tail: scale down, prefill-heavy), and update
-#      their total_count / num_prompts_per_group (>= sum of rate x duration).
+#      their total_count (random: >= the largest stage's rate x duration) / num_prompts_per_group
+#      (shared-prefix: >= sum of rate x duration).
 #
 # Fill in every <...>, then:
 #   kubectl apply -n <namespace> -f benchmarks/manual/gp-chat-sweep.yaml
@@ -52,7 +53,7 @@ data:
         max: 8000
         mean: 1500
         std_dev: 1500
-        total_count: 40000            # probe 2,000 + 10 x 180 s x mean rate; covers saturation up to ~40 req/s
+        total_count: 40000            # length table; index restarts each stage, so >= largest stage (rate x 180 s)
       output_distribution:
         type: lognormal
         min: 10
@@ -120,6 +121,7 @@ spec:
       containers:
         - name: inference-perf
           image: <INFERENCE_PERF_IMAGE>       # v0.7.1
+          command: ["inference-perf"]   # the image may have no ENTRYPOINT
           args: ["--config_file", "/config/config.yml"]
           env:
             - {name: HF_HUB_OFFLINE, value: "1"}

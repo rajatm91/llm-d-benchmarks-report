@@ -1,7 +1,7 @@
 # General-purpose chat load (inference-perf v0.7.1), for the EPP vs no-EPP comparison. Control workload.
 #
 # Unique random prompts, chat-like lengths: input lognormal mean 1,500 (50-8,000), output lognormal
-#   mean 300 (10-1,024). total_count >= requests, so no prompt repeats and nothing hits the prefix cache.
+#   mean 300 (10-1,024). Every request draws fresh random tokens, so prompts never repeat and nothing hits the prefix cache.
 #   The EPP can only win here by balancing load (queue / KV usage), not by prefix affinity, so expect
 #   a small gap to the no-EPP arm. A big gap here means load balancing, not prefix routing, is the win.
 # Open loop (Poisson): arrivals do not slow down when the server does, so queueing shows up in TTFT.
@@ -49,7 +49,7 @@ data:
         max: 8000
         mean: 1500
         std_dev: 1500
-        total_count: 16000            # >= 15,504 requests (sum of rate x duration), so no repeats
+        total_count: 16000            # length table; index restarts each stage, so >= largest stage (24 x 180 = 4,320)
       output_distribution:
         type: lognormal
         min: 10
@@ -119,6 +119,7 @@ spec:
       containers:
         - name: inference-perf
           image: <INFERENCE_PERF_IMAGE>       # v0.7.1
+          command: ["inference-perf"]   # the image may have no ENTRYPOINT
           args: ["--config_file", "/config/config.yml"]
           env:
             - {name: HF_HUB_OFFLINE, value: "1"}

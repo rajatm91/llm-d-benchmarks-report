@@ -10,7 +10,11 @@
 #   No EPP: every pod sees all 128 prompts (~83 GB) -> constant eviction, low hit rate.
 #   EPP:    each prompt sticks to a pod, ~16 per pod (~10 GB) -> fits, hit rate near 100%.
 #   Change num_groups to move that line: 24 (~16 GB, fits every pod: the EPP has little to win) vs 1,024
-#   (~670 GB, more than all 8 hold: nobody wins). Keep num_groups x num_prompts_per_group >= requests.
+#   (~670 GB, more than all 8 hold: nobody wins).
+#   Prompts are built once and the index restarts at 0 every stage (inference-perf 0.7.1), so each
+#   stage re-sends the previous stages' prompts first. Within a stage none repeat while
+#   num_groups x num_prompts_per_group >= the largest stage (24 x 180 = 4,320). A repeat can also hit
+#   on its ~300-token question, a small extra on top of the 6k prefix; it favours the EPP arm slightly.
 # Per request: 6,000 shared + question lognormal mean 300 (20-2,000) in, lognormal mean 300 (10-1,024) out.
 # Open loop (Poisson), same stages as gp-chat.yaml so the two compare stage for stage.
 #
@@ -51,7 +55,7 @@ data:
       type: shared_prefix
       shared_prefix:
         num_groups: 128               # system prompts (tenants)
-        num_prompts_per_group: 125    # 128 x 125 = 16,000 >= 15,504 requests, so no full prompt repeats
+        num_prompts_per_group: 125    # 128 x 125 = 16,000 >= largest stage (4,320): no repeats within a stage
         system_prompt_len: 6000       # shared prefix
         question_len:
           type: lognormal
@@ -128,6 +132,7 @@ spec:
       containers:
         - name: inference-perf
           image: <INFERENCE_PERF_IMAGE>       # v0.7.1
+          command: ["inference-perf"]   # the image may have no ENTRYPOINT
           args: ["--config_file", "/config/config.yml"]
           env:
             - {name: HF_HUB_OFFLINE, value: "1"}

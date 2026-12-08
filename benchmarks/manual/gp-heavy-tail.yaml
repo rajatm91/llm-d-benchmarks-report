@@ -49,7 +49,7 @@ data:
         max: 24000
         mean: 2500
         std_dev: 4000
-        total_count: 6000             # >= 5,604 requests, so no repeats
+        total_count: 6000             # length table; index restarts each stage, so >= largest stage (10 x 180 = 1,800)
       output_distribution:
         type: lognormal
         min: 10
@@ -118,6 +118,7 @@ spec:
       containers:
         - name: inference-perf
           image: <INFERENCE_PERF_IMAGE>       # v0.7.1
+          command: ["inference-perf"]   # the image may have no ENTRYPOINT
           args: ["--config_file", "/config/config.yml"]
           env:
             - {name: HF_HUB_OFFLINE, value: "1"}
