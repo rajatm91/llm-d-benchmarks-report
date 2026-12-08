@@ -64,8 +64,9 @@ vLLM v0.34 Rust frontend.
    - `GPU KV cache size: N tokens`
    - the maximum concurrency line
    - no FP8 or attention-backend warnings.
-2. **Recalibrate `peakPrefillThroughput`** (`pipeline/docs/fine-tuning.md`). 5287 was measured with BF16
-   weights. Put the new value in `router-e-tuned.values.yaml` and `router.values.yaml`.
+2. **`peakPrefillThroughput` is calibrated for FP8: 8023 tok/s** (2026-12-08), in
+   `router-e-tuned.values.yaml` and `router.values.yaml`. Re-run `pipeline/docs/fine-tuning.md` if
+   the quantization, TP or `--max-num-batched-tokens` changes.
 3. **Resize `gp-shared-prefix.yaml`.** Use the measured KV size: one pod must not hold all prefixes,
    and all 8 together must. See the sizing comment in that file.
 4. **Smoke test.** Send one `/v1/chat/completions` request with `tools` and check that `tool_calls` is

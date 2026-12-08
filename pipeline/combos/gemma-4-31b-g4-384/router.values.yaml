@@ -12,10 +12,9 @@ router:
         - type: inflight-load-producer
         - type: prefix-cache-affinity-filter
           parameters:
-            # Borrowed from combos/gemma-4-31b-g4 (calibrate.sh 2026-11-21: Gemma 4 31B-it BF16,
-            # RTX PRO 6000, TP=1, CHUNK_SIZE 8192, prefill pod). Valid here only if this deployment's
-            # max_num_batched_tokens is also 8192; re-measure through the EPP and replace.
-            peakPrefillThroughput: 5287
+            # Calibrated 2026-12-08: Gemma 4 31B-it FP8 weights + FP8 KV, RTX PRO 6000, TP=1,
+            # max_num_batched_tokens 8192. Re-measure if any of those change.
+            peakPrefillThroughput: 8023
         - type: token-load-scorer
         schedulingProfiles:
         - name: default
