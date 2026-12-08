@@ -1,0 +1,53 @@
+## P/D router values for profiles/gemma-4-31b-pd-g4-384-gke.yaml.
+## Layer AFTER guides/pd-disaggregation/router/pd-disaggregation.values.yaml.
+## The P/D guide's plugin graph, with arm E's tuning (router-e-tuned.values.yaml, used by the
+## aggregated TP=1 x 8 profile) on the prefill profile, so P/D and aggregated route prompts alike.
+router:
+  epp:
+    pluginsCustomConfig:
+      pd-config.yaml: |
+        apiVersion: llm-d.ai/v1
+        kind: EndpointPickerConfig
+        plugins:
+        - type: always-disagg-pd-decider
+        - type: disagg-profile-handler
+          parameters:
+            deciders:
+              prefill: always-disagg-pd-decider
+        - type: prefill-filter
+        - type: decode-filter
+        # Block size and index capacity auto-tuned from the vLLM pods' metrics (autoTune, default).
+        - type: approx-prefix-cache-producer
+          parameters:
+            maxPrefixTokensToMatch: 32768   # = --max-model-len
+        - type: inflight-load-producer
+        - type: prefix-cache-affinity-filter
+          parameters:
+            # 2026-12-08: Gemma 4 31B-it FP8 weights + FP8 KV, RTX PRO 6000, TP=1, max_num_batched_tokens
+            # 8192, measured on an aggregated pod. The P/D path adds the NIXL transfer and the sidecar hop,
+            # so the real ceiling is lower: re-run calibrate.sh through this deployment and replace.
+            peakPrefillThroughput: 8023
+            maxTTFTPenaltyMs: 1000          # arm E: leave a warm pod once its queue costs > 1 s of TTFT
+        - type: token-load-scorer
+          parameters:
+            queueThresholdTokens: 16384     # arm E: ~2 s of prefill queue per pod = score 0
+        - type: active-request-scorer
+        - type: max-score-picker
+        schedulingProfiles:
+        # Prefill: keep prefix groups on cache-warm pods, then queued prefill tokens + in-flight
+        # requests, equal weights (arm E's default profile).
+        - name: prefill
+          plugins:
+          - pluginRef: prefill-filter
+          - pluginRef: prefix-cache-affinity-filter   # no weighted prefix scorer after it (see its docs)
+          - pluginRef: token-load-scorer
+            weight: 1
+          - pluginRef: active-request-scorer
+            weight: 1
+          - pluginRef: max-score-picker
+        # Decode: bound by concurrent requests, pick the least busy.
+        - name: decode
+          plugins:
+          - pluginRef: decode-filter
+          - pluginRef: active-request-scorer
+          - pluginRef: max-score-picker

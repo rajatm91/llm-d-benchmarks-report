@@ -1,0 +1,51 @@
+# Gemma 4 31B-it, P/D disaggregation on 1 x g4-standard-384 (8 x NVIDIA RTX PRO 6000, 96 GB each).
+# 4 prefill + 4 decode, TP=1 everywhere (combos/g4-384-pd-sizing). KV moves prefill -> decode over
+# NIXL/UCX inside the node: PCIe GPUs, no NVLink, no RDMA, so it stages through host memory and TCP,
+# ~0.5 GB per request (see the combo). Same vLLM args as gemma-4-31b-g4-384-gke, so the two compare as
+# aggregated vs P/D on the same 8 GPUs; expect P/D to win only on long prompts, if at all.
+#   Uses the same 8 GPUs and Gateway as gemma-4-31b-g4-384-gke: delete that deployment first.
+#   No speculative decoding here (draftModel would load on prefill too); add it on decode only with a patch.
+#   Needs LWS >= v0.11.1 with enableDisaggregatedSet=true (install-lws.sh).
+model: google/gemma-4-31B-it
+strategy: pd-g4-384                       # -> name gemma-4-31b-it-pd-g4-384-vllm
+llmdRef: 378b42d18dabe0b9c4ced4e6f3670d93b52db08e   # llm-d/llm-d tag v1.0.0
+modelserver:
+  overlay: guides/pd-disaggregation/modelserver/gpu/vllm/base
+  image: docker.io/vllm/vllm-openai:v0.34.0
+  components:
+    - guides/recipes/modelserver/components/images/gpu-vllm/release   # base overlay ships no images
+    - guides/recipes/modelserver/components/disaggregatedset-schema   # must come before the patches below
+    - combos/g4-384-pd-sizing              # 4 prefill + 4 decode, TP=1, GPU toleration, 64Gi
+  args:
+    - --max-model-len=32768               # longest prompt + reply accepted
+    - --quantization=fp8_per_tensor       # online FP8 weights: ~31 GB instead of ~62.5 GB, more room for KV.
+    - --kv-cache-dtype=fp8                # FP8 KV on both roles (NIXL copies blocks as-is, so they must match)
+    - --enable-prefix-caching             # pinned: the EPP's prefix routing to prefill pods depends on it
+    - --max-num-batched-tokens=8192       # = the router's peakPrefillThroughput calibration chunk
+    - --max-num-seqs=64                   # decode running-batch cap: bounds TPOT, excess load waits
+    - --long-prefill-token-threshold=2048 # one long prompt takes at most 2,048 of the 8,192 budget per step
+    - --long-prefill-token-threshold-adaptive
+    - --enable-auto-tool-choice           # no-op on the Rust frontend, kept for the Python one
+    - --tool-call-parser=gemma4
+    - --reasoning-parser=gemma4
+    - --chat-template=/vllm-workspace/examples/tool_chat_template_gemma4.jinja
+    - --performance-mode=interactivity
+    - --language-model-only               # text only: vision/audio encoders not loaded, memory goes to KV cache
+  env:
+    VLLM_USE_RUST_FRONTEND: "1"           # forwards kv_transfer_params to the engine (P/D). If the sidecar
+                                          # logs missing remote-prefill params, drop this line.
+router:
+  chartVersion: v1.0.0
+  values:
+    - guides/pd-disaggregation/router/pd-disaggregation.values.yaml
+    - combos/gemma-4-31b-g4-384/router-pd.values.yaml   # arm E tuning on prefill; peakPrefillThroughput 8023 (aggregated; recalibrate)
+  set:
+    - router.epp.image.tag=v1.0.0
+gateway:
+  provider: gke                           # renders HealthCheckPolicy + GCPBackendPolicy (else every request 503s)
+  name: llm-d-gemma-g4-384-gateway        # same Gateway as gemma-4-31b-g4-384-gke; only one of the two runs at a time
+  # no namespace: the Gateway lives in the deployment's NAMESPACE (env file), e.g. kserve-poc
+  timeoutSec: 900                         # load balancer backend timeout (chart default 300s) for long generations
+
+weights:
+  gcsUri: gs://models_registry/google__gemma-4-31b-it

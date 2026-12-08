@@ -1,0 +1,81 @@
+# Sizes the P/D DisaggregatedSet for 1 x g4-standard-384 (8 x RTX PRO 6000 96 GB, one node, no RDMA NICs).
+# Layer on guides/pd-disaggregation/modelserver/gpu/vllm/base (NOT .../gke: that one asks DRA for
+# mrdma.google.com NICs, which G4 does not have, so the pods would never schedule).
+#
+#   1 slice x (4 prefill TP=1 + 4 decode TP=1) = 8 GPUs. Change the split with the two `replicas`
+#   values below (they must add up to 8), e.g. 2 + 6 for short prompts / long replies, 6 + 2 for
+#   long prompts / short replies.
+#   KV moves prefill -> decode over NIXL/UCX inside the node. The 8 GPUs sit on PCIe (no NVLink), and
+#   each pod sees only its own GPU, so UCX cannot use CUDA IPC: expect GPU -> host -> TCP (pod network)
+#   -> host -> GPU. Per request that moves ~0.5 GB in FP8: 50 sliding layers x 1,024-token window x
+#   16 heads x 256 x K+V (~0.42 GB, for any prompt >= 1,024 tokens) + 10 full layers x ~40 KB/token.
+#   At 20 req/s that is ~10 GB/s through TCP: likely the limit before the GPUs are. Watch decode TTFT
+#   and the NIXL transfer times; check the transport with UCX_LOG_LEVEL=info.
+#   Both roles roll with maxSurge 0: all 8 GPUs are in use, there is no spare one to surge onto.
+#   Memory: upstream's 16Gi (prefill) is sized for gpt-oss; both roles get 64Gi here
+#   (8 x 64Gi = 512Gi of the node's ~1,440 GB).
+#
+# Needs guides/recipes/modelserver/components/disaggregatedset-schema listed BEFORE this component.
+# Args are patched by index; the `test` ops fail the render if upstream reorders them.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - target: {kind: DisaggregatedSet, name: pd-disagg-vllm}
+    patch: |-
+      - op: replace
+        path: /spec/slices
+        value: 1
+      - op: test
+        path: /spec/roles/0/name
+        value: prefill
+      - op: replace
+        path: /spec/roles/0/spec/replicas
+        value: 4
+      - op: test
+        path: /spec/roles/1/name
+        value: decode
+      - op: replace
+        path: /spec/roles/1/spec/replicas
+        value: 4
+      - op: test
+        path: /spec/roles/1/spec/leaderWorkerTemplate/workerTemplate/spec/containers/0/args/2
+        value: --tensor-parallel-size=4
+      - op: replace
+        path: /spec/roles/1/spec/leaderWorkerTemplate/workerTemplate/spec/containers/0/args/2
+        value: --tensor-parallel-size=1
+      - op: replace
+        path: /spec/roles/1/spec/rolloutStrategy/rollingUpdateConfiguration
+        value: {maxSurge: 0, maxUnavailable: 1}
+  # Per-role resources (merged by name via disaggregatedset-schema) and the GPU toleration:
+  # GKE taints GPU nodes; the base overlay (unlike gke) carries no toleration.
+  - patch: |-
+      apiVersion: disaggregatedset.x-k8s.io/v1
+      kind: DisaggregatedSet
+      metadata:
+        name: pd-disagg-vllm
+      spec:
+        roles:
+          - name: prefill
+            spec:
+              leaderWorkerTemplate:
+                workerTemplate:
+                  spec:
+                    tolerations:
+                      - {key: nvidia.com/gpu, operator: Exists, effect: NoSchedule}
+                    containers:
+                      - name: modelserver
+                        resources:
+                          limits: {cpu: "16", memory: 64Gi, nvidia.com/gpu: "1"}
+                          requests: {cpu: "8", memory: 64Gi, nvidia.com/gpu: "1"}
+          - name: decode
+            spec:
+              leaderWorkerTemplate:
+                workerTemplate:
+                  spec:
+                    tolerations:
+                      - {key: nvidia.com/gpu, operator: Exists, effect: NoSchedule}
+                    containers:
+                      - name: modelserver
+                        resources:
+                          limits: {cpu: "16", memory: 64Gi, nvidia.com/gpu: "1"}
+                          requests: {cpu: "8", memory: 64Gi, nvidia.com/gpu: "1"}
