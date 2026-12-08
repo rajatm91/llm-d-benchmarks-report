@@ -1,0 +1,144 @@
+# General-purpose multi-tenant load (inference-perf v0.7.1): many apps, each with its own system prompt.
+# This is the workload where the EPP's prefix affinity should show.
+#
+# 128 system prompts x 6,000 tokens. Sized against the KV cache of the profile's FP8 weights + FP8 KV
+# (estimates; read "GPU KV cache size" in the vLLM log and redo this):
+#   Gemma 4 31B KV, FP8: ~40 KB/token on the 10 full-attention layers, plus ~0.4 GB of sliding-window
+#   state (50 layers x last 1,024 tokens) for each cached prefix and each running request.
+#   One cached 6k prefix ~ 6,000 x 40 KB + 0.4 GB ~ 0.65 GB. A pod has ~50 GB of KV, ~20-30 GB of it
+#   left after the running batch: room for ~30-45 prefixes, not 128.
+#   No EPP: every pod sees all 128 prompts (~83 GB) -> constant eviction, low hit rate.
+#   EPP:    each prompt sticks to a pod, ~16 per pod (~10 GB) -> fits, hit rate near 100%.
+#   Change num_groups to move that line: 24 (~16 GB, fits every pod: the EPP has little to win) vs 1,024
+#   (~670 GB, more than all 8 hold: nobody wins). Keep num_groups x num_prompts_per_group >= requests.
+# Per request: 6,000 shared + question lognormal mean 300 (20-2,000) in, lognormal mean 300 (10-1,024) out.
+# Open loop (Poisson), same stages as gp-chat.yaml so the two compare stage for stage.
+#
+# Arms (same pods and vLLM args; only base_url and the <arm> in the GCS path change):
+#   t1-b  no EPP:  base_url http://<name>-direct:8000
+#   t1-e  EPP:     base_url http://<GATEWAY_IP>
+#   t1-d  EPP without the prefix filter: separates prefix affinity from load balancing.
+#   Restart the vLLM pods (or POST /reset_prefix_cache on each) between arms: a warm cache flatters the next arm.
+#
+# Fill in every <...>, then:
+#   kubectl apply -n <namespace> -f benchmarks/manual/gp-shared-prefix.yaml
+#   kubectl logs -n <namespace> -f job/gp-shared-prefix -c inference-perf
+# Rerun: kubectl delete job gp-shared-prefix -n <namespace>, then apply again.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gp-shared-prefix
+data:
+  config.yml: |
+    api:
+      type: completion
+      streaming: true
+      headers:
+        x-slo-ttft-ms: "1000"
+        x-slo-tpot-ms: "100"
+
+    server:
+      type: vllm
+      model_name: google/gemma-4-31B-it
+      base_url: <http://GATEWAY_IP>   # EPP: gateway address; no EPP: http://<name>-direct:8000
+      ignore_eos: true                # outputs are exactly the sampled length
+      wait_for: reachable
+
+    tokenizer:
+      pretrained_model_name_or_path: /data/tokenizer
+
+    data:
+      type: shared_prefix
+      shared_prefix:
+        num_groups: 128               # system prompts (tenants)
+        num_prompts_per_group: 125    # 128 x 125 = 16,000 >= 15,504 requests, so no full prompt repeats
+        system_prompt_len: 6000       # shared prefix
+        question_len:
+          type: lognormal
+          min: 20
+          max: 2000
+          mean: 300
+          std_dev: 300
+        output_len:
+          type: lognormal
+          min: 10
+          max: 1024
+          mean: 300
+          std_dev: 250
+        seed: 42
+
+    load:
+      type: poisson
+      stages:                         # req/s; ~per pod on 8 replicas in ()
+        - {rate: 0.2, duration: 120}  # (-)    near idle: EPP overhead
+        - {rate: 2, duration: 180}    # (0.25)
+        - {rate: 4, duration: 180}    # (0.5)
+        - {rate: 8, duration: 180}    # (1)
+        - {rate: 12, duration: 180}   # (1.5)
+        - {rate: 16, duration: 180}   # (2)
+        - {rate: 20, duration: 180}   # (2.5)
+        - {rate: 24, duration: 180}   # (3)
+      num_workers: 8
+      worker_max_concurrency: 64      # 8 x 64 = 512 in flight >= 24 req/s x ~20 s at saturation
+      request_timeout: 840            # gateway timeoutSec 900 - 60
+      base_seed: 42
+
+    report:
+      request_lifecycle:
+        summary: true
+        per_stage: true
+        per_request: true             # exact SLO pass rate (goodput) per request
+        per_request_fields:           # timings only: raw prompts x ~15k requests would be GBs
+          request: false
+          response: false
+          info: false
+          response_chunks: false
+          computed_metrics: true
+      prometheus:
+        summary: true
+        per_stage: true               # needs your metrics: block (GMP); prefix-cache hit rate, queue per pod.
+                                      # Counter totals read 2x high (vLLM v0.34 Rust frontend); count requests
+                                      # from request_lifecycle instead.
+
+    storage:
+      local_storage:
+        path: /results/gp-shared-prefix-{timestamp}
+      google_cloud_storage:
+        bucket_name: <bucket>
+        path: <folder>/<arm>/<deployment-name>/gp-shared-prefix/{timestamp}   # <arm>: t1-b, t1-e, t1-d, t2-b, ...
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: gp-shared-prefix
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      serviceAccountName: llm-d-modelserver   # SERVICE_ACCOUNT from pipeline/envs/<env>.env (needs GCS read + write)
+      initContainers:
+        - name: fetch-tokenizer               # tokenizer/config files only, no weights
+          image: <DOWNLOADER_IMAGE>           # from pipeline/envs/<env>.env
+          command: ["/bin/bash", "-c"]
+          args:
+            - gcloud storage rsync --recursive --exclude='.*\.(safetensors|bin|pth|pt)$'
+              gs://models_registry/google__gemma-4-31b-it /data/tokenizer
+          volumeMounts: [{name: data, mountPath: /data}]
+      containers:
+        - name: inference-perf
+          image: <INFERENCE_PERF_IMAGE>       # v0.7.1
+          args: ["--config_file", "/config/config.yml"]
+          env:
+            - {name: HF_HUB_OFFLINE, value: "1"}
+            - {name: TRANSFORMERS_OFFLINE, value: "1"}
+          resources:
+            requests: {cpu: "8", memory: 32Gi}
+          volumeMounts:
+            - {name: config, mountPath: /config}
+            - {name: data, mountPath: /data}
+            - {name: results, mountPath: /results}
+      volumes:
+        - {name: config, configMap: {name: gp-shared-prefix}}
+        - {name: data, emptyDir: {}}
+        - {name: results, emptyDir: {}}

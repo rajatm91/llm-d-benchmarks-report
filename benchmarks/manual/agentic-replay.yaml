@@ -1,0 +1,157 @@
+# Agentic load (inference-perf v0.7.1): replay of real agent sessions from Exgentic/agent-llm-traces-v2
+# (https://huggingface.co/datasets/Exgentic/agent-llm-traces-v2): OTel traces of agents with tools, recorded
+# against other models, replayed against Gemma 4 31B on /v1/chat/completions.
+#
+# What it exercises:
+#   - Long, growing contexts: every LLM call resends the session's history (system prompt, tool
+#     definitions, earlier calls and tool results), so each call's prefix is cached on the pod that served
+#     the previous call. The EPP's prefix affinity should keep a session on its pod.
+#   - Tool calling through vLLM's gemma4 parser (Rust frontend). Calls that were tool calls in the trace
+#     are sent with tool_choice forced to the recorded tool (tool_choice_mode, default).
+#   - Dependencies: a call waits for its predecessor, then for the recorded gap (tool run time), capped
+#     at max_wait_ms. Live Gemma output replaces the recorded output in later calls.
+#
+# Filter: sessions whose largest call (recorded max_tokens) is <= 24,000 tokens. Gemma's tokenizer counts
+#   differently from the recording models, and live replies change the history, so the cap leaves slack
+#   under --max-model-len=32768. A call that still overflows fails with HTTP 400: count those in the report.
+#   What survives (5,155 of 10,056 sessions; counted 2026-12-08):
+#     tau2 airline/retail/telecom  3,581  customer service, 9-13 calls, p50 largest call ~6.5-8.7k
+#     swebench                       773  coding, 25 calls, p50 ~14k
+#     browsecompplus                 551  research, 8 calls, p50 ~9k
+#     appworld                       250  personal assistant, 28 calls, p50 ~14k
+#   The long half of AppWorld / SWE-bench / BrowseComp (45-61k per call) needs a longer --max-model-len.
+#   Sessions of one benchmark + harness share their system prompt and tool definitions, so the prefix
+#   cache also pays across sessions. Session order is shuffled with base_seed.
+#   Only shards 0003-0008 hold sessions that pass the filter.
+# Failed spans (rate limits, bad requests in the recording) are dropped: include_errors: false.
+#
+# Dataset: the Job reads the 9 parquet shards from GCS (no internet in the pod). Copy them once:
+#   hf download Exgentic/agent-llm-traces-v2 --repo-type dataset --local-dir /tmp/agent-llm-traces-v2
+#   gcloud storage cp /tmp/agent-llm-traces-v2/data/train/*.parquet gs://<bucket>/datasets/agent-llm-traces-v2/
+#
+# Arms (same pods and vLLM args; only base_url and the <arm> in the GCS path change):
+#   t1-b  no EPP:  base_url http://<name>-direct:8000
+#   t1-e  EPP:     base_url http://<GATEWAY_IP>
+#   Restart the vLLM pods (or POST /reset_prefix_cache on each) between arms.
+#
+# Fill in every <...>, then:
+#   kubectl apply -n <namespace> -f benchmarks/manual/agentic-replay.yaml
+#   kubectl logs -n <namespace> -f job/agentic-replay -c inference-perf
+# Rerun: kubectl delete job agentic-replay -n <namespace>, then apply again.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: agentic-replay
+data:
+  config.yml: |
+    api:
+      type: chat                      # the replay sends recorded messages + tools; completion is not supported
+      streaming: true
+      headers:
+        x-slo-ttft-ms: "2000"         # agent steps: long cached prefixes, no human waiting on each token
+        x-slo-tpot-ms: "100"
+
+    server:
+      type: vllm
+      model_name: google/gemma-4-31B-it
+      base_url: <http://GATEWAY_IP>   # EPP: gateway address; no EPP: http://<name>-direct:8000
+      ignore_eos: false               # agent replies stop at their natural end (tool-call turns force this anyway)
+      wait_for: reachable
+
+    tokenizer:
+      pretrained_model_name_or_path: /data/tokenizer
+
+    data:
+      type: otel_trace_replay
+      otel_trace_replay:
+        hf_dataset_path:              # the parquet shards copied by the init container, read offline
+          path: parquet
+          data_files: /data/traces/*.parquet
+          split: train
+        filter: "lambda x: 0 < x['max_tokens'] <= 24000"
+        use_static_model: true        # recorded models (DeepSeek, Kimi, Claude, ...) all map to Gemma
+        static_model_name: google/gemma-4-31B-it
+        include_errors: false         # drop failed spans of the recording
+        max_wait_ms: 15000            # cap the recorded gap between calls (tool run time) at 15 s
+        default_max_tokens: 1024      # for calls that recorded no max_tokens
+        bad_tool_call_handling: use_recorded   # if Gemma emits invalid tool-call JSON, keep the session going
+                                               # with the recorded call instead of a 400 on the next turn
+
+    load:
+      type: trace_session_replay
+      stages:                         # sessions running at once; each stage runs the next num_sessions
+                                      # sessions of the filtered corpus (no reuse across stages)
+                                      # num_sessions = 4 x concurrency: total 1,376 of the 5,155 sessions
+        - {concurrent_sessions: 8, num_sessions: 32}
+        - {concurrent_sessions: 16, num_sessions: 64}
+        - {concurrent_sessions: 32, num_sessions: 128}
+        - {concurrent_sessions: 64, num_sessions: 256}
+        - {concurrent_sessions: 96, num_sessions: 384}
+        - {concurrent_sessions: 128, num_sessions: 512}
+      num_workers: 8
+      worker_max_concurrency: 32      # 8 x 32 = 256 >= 128 sessions x 1-2 calls in flight
+      request_timeout: 840            # gateway timeoutSec 900 - 60
+      base_seed: 42
+
+    report:
+      request_lifecycle:
+        summary: true
+        per_stage: true
+        per_request: true             # exact SLO pass rate (goodput) per request
+        per_request_fields:           # timings only: raw agent histories would be GBs
+          request: false
+          response: false
+          info: false
+          response_chunks: false
+          computed_metrics: true
+      prometheus:
+        summary: true
+        per_stage: true               # needs your metrics: block (GMP); prefix-cache hit rate, queue per pod.
+                                      # Counter totals read 2x high (vLLM v0.34 Rust frontend); count requests
+                                      # from request_lifecycle instead.
+
+    storage:
+      local_storage:
+        path: /results/agentic-replay-{timestamp}
+      google_cloud_storage:
+        bucket_name: <bucket>
+        path: <folder>/<arm>/<deployment-name>/agentic-replay/{timestamp}   # <arm>: t1-b, t1-e, t1-d, t2-b, ...
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: agentic-replay
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      serviceAccountName: llm-d-modelserver   # SERVICE_ACCOUNT from pipeline/envs/<env>.env (needs GCS read + write)
+      initContainers:
+        - name: fetch-tokenizer               # tokenizer/config files only, no weights
+          image: <DOWNLOADER_IMAGE>           # from pipeline/envs/<env>.env
+          command: ["/bin/bash", "-c"]
+          args:
+            - gcloud storage rsync --recursive --exclude='.*\.(safetensors|bin|pth|pt)$'
+              gs://models_registry/google__gemma-4-31b-it /data/tokenizer &&
+              mkdir -p /data/traces &&
+              gcloud storage cp 'gs://<bucket>/datasets/agent-llm-traces-v2/*.parquet' /data/traces/
+          volumeMounts: [{name: data, mountPath: /data}]
+      containers:
+        - name: inference-perf
+          image: <INFERENCE_PERF_IMAGE>       # v0.7.1
+          args: ["--config_file", "/config/config.yml"]
+          env:
+            - {name: HF_HUB_OFFLINE, value: "1"}
+            - {name: TRANSFORMERS_OFFLINE, value: "1"}
+            - {name: HF_DATASETS_OFFLINE, value: "1"}   # load_dataset("parquet") reads the local shards only
+          resources:
+            requests: {cpu: "8", memory: 48Gi}   # ~200 MB of zstd parquet expands to GBs in memory
+          volumeMounts:
+            - {name: config, mountPath: /config}
+            - {name: data, mountPath: /data}
+            - {name: results, mountPath: /results}
+      volumes:
+        - {name: config, configMap: {name: agentic-replay}}
+        - {name: data, emptyDir: {}}
+        - {name: results, emptyDir: {}}
