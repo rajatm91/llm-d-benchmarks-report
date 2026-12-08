@@ -13,22 +13,32 @@ llmdRef: 378b42d18dabe0b9c4ced4e6f3670d93b52db08e   # llm-d/llm-d tag v1.0.0
 modelserver:
   overlay: guides/optimized-baseline/modelserver/gpu/vllm/base
   image: docker.io/vllm/vllm-openai:v0.34.0
-  # env:                                 # env vars on the vLLM container
-  #   VLLM_LOGGING_LEVEL: DEBUG
-  tensorParallel: 1                       # BF16 weights ~62.5 GB fit on the 96 GB GPU
+  tensorParallel: 1                       # whole model on one 96 GB GPU (BF16 ~62.5 GB, FP8 ~31 GB)
   replicas: 8                             # 1 node x 8 GPUs / tensorParallel 1
   args:
-    - --max-model-len=32768               # ~24 GB left for KV cache; check "GPU KV cache size" in the log
+    - --max-model-len=32768               # longest prompt + reply accepted
+    - --quantization=fp8_per_tensor       # online FP8 weights: ~31 GB instead of ~62.5 GB, more room for KV.
+    - --kv-cache-dtype=fp8                # FP8 KV (e4m3, scale 1.0): ~2x the tokens and requests in cache.
+    - --enable-prefix-caching             # vLLM's default; pinned because the EPP's prefix routing depends on it
+    - --max-num-batched-tokens=8192
+    - --max-num-seqs=64                   # running-batch cap (default 1024): bounds TPOT, and excess load waits
+    - --long-prefill-token-threshold=2048 # one long prompt takes at most 2,048 of the 8,192 budget per step,
+    - --long-prefill-token-threshold-adaptive  # so short prompts behind a 24k one still prefill in one step.
+    - --enable-auto-tool-choice           # tool calling on /v1/chat/completions; accepted as a no-op by the
+    - --tool-call-parser=gemma4           # Rust frontend: unified gemma4 parser (tools + reasoning)
+    - --reasoning-parser=gemma4           # splits thinking from the answer when a request enables thinking
+    - --chat-template=/vllm-workspace/examples/tool_chat_template_gemma4.jinja  # vLLM's Gemma 4 tool template,
     - --performance-mode=interactivity    # CUDA graph per step size 1-32 tokens (~6 reqs at 4 drafts), then every 8
     - --language-model-only               # text only: vision/audio encoders not loaded, memory goes to KV cache
-    # - --quantization=fp8                # optional: weights ~31 GB -> ~55 GB for KV cache
   env:
     VLLM_USE_RUST_FRONTEND: "1"           # Rust API frontend (vLLM >= v0.34.0; binary must be in the image)
 router:
   chartVersion: v1.0.0
   values:
     - guides/optimized-baseline/router/optimized-baseline.values.yaml
-    - combos/gemma-4-31b-g4-384/router.values.yaml   # peakPrefillThroughput 5287 (borrowed; see file)
+    - combos/gemma-4-31b-g4-384/router-e-tuned.values.yaml   # arm E (production). EPP benchmark arms: swap
+      # this line for router-c-random (EPP, random pick), router-d-load (load scorers, no prefix affinity) or
+      # router.values.yaml (E0: guide defaults), then redeploy; only the router changes. Arm B (no EPP): docs/guides/08-direct-baseline.md
   set:
     - router.epp.image.tag=v1.0.0
 gateway:
