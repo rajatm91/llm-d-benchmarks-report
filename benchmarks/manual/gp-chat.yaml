@@ -1,0 +1,135 @@
+# General-purpose chat load (inference-perf v0.7.1), for the EPP vs no-EPP comparison. Control workload.
+#
+# Unique random prompts, chat-like lengths: input lognormal mean 1,500 (50-8,000), output lognormal
+#   mean 300 (10-1,024). total_count >= requests, so no prompt repeats and nothing hits the prefix cache.
+#   The EPP can only win here by balancing load (queue / KV usage), not by prefix affinity, so expect
+#   a small gap to the no-EPP arm. A big gap here means load balancing, not prefix routing, is the win.
+# Open loop (Poisson): arrivals do not slow down when the server does, so queueing shows up in TTFT.
+#   Stage 1 (0.2 req/s) is near-idle: the TTFT gap between arms there is the EPP's own latency cost.
+#   Later stages go past saturation. Keep the stages identical across arms; if every arm saturates
+#   before 12 req/s or none reaches it, shift the whole list and rerun every arm.
+#
+# Arms (same pods and vLLM args; only base_url and the <arm> in the GCS path change):
+#   t1-b  no EPP:  base_url http://<name>-direct:8000
+#   t1-e  EPP:     base_url http://<GATEWAY_IP>
+#   Restart the vLLM pods (or POST /reset_prefix_cache on each) between arms.
+#
+# Fill in every <...>, then:
+#   kubectl apply -n <namespace> -f benchmarks/manual/gp-chat.yaml
+#   kubectl logs -n <namespace> -f job/gp-chat -c inference-perf
+# Rerun: kubectl delete job gp-chat -n <namespace>, then apply again.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gp-chat
+data:
+  config.yml: |
+    api:
+      type: completion
+      streaming: true
+      headers:
+        x-slo-ttft-ms: "1000"
+        x-slo-tpot-ms: "100"
+
+    server:
+      type: vllm
+      model_name: google/gemma-4-31B-it
+      base_url: <http://GATEWAY_IP>   # EPP: gateway address; no EPP: http://<name>-direct:8000
+      ignore_eos: true                # outputs are exactly the sampled length
+      wait_for: reachable
+
+    tokenizer:
+      pretrained_model_name_or_path: /data/tokenizer
+
+    data:
+      type: random
+      input_distribution:
+        type: lognormal
+        min: 50
+        max: 8000
+        mean: 1500
+        std_dev: 1500
+        total_count: 16000            # >= 15,504 requests (sum of rate x duration), so no repeats
+      output_distribution:
+        type: lognormal
+        min: 10
+        max: 1024
+        mean: 300
+        std_dev: 250
+        total_count: 16000
+
+    load:
+      type: poisson
+      stages:                         # req/s; ~per pod on 8 replicas in ()
+        - {rate: 0.2, duration: 120}  # (-)    near idle: EPP overhead
+        - {rate: 2, duration: 180}    # (0.25)
+        - {rate: 4, duration: 180}    # (0.5)
+        - {rate: 8, duration: 180}    # (1)
+        - {rate: 12, duration: 180}   # (1.5)
+        - {rate: 16, duration: 180}   # (2)
+        - {rate: 20, duration: 180}   # (2.5)
+        - {rate: 24, duration: 180}   # (3)   expect saturation by here
+      num_workers: 8
+      worker_max_concurrency: 64      # 8 x 64 = 512 in flight >= 24 req/s x ~20 s at saturation
+      request_timeout: 840            # gateway timeoutSec 900 - 60
+      base_seed: 42
+
+    report:
+      request_lifecycle:
+        summary: true
+        per_stage: true
+        per_request: true             # exact SLO pass rate (goodput) per request
+        per_request_fields:           # timings only: raw prompts x ~15k requests would be GBs
+          request: false
+          response: false
+          info: false
+          response_chunks: false
+          computed_metrics: true
+      prometheus:
+        summary: true
+        per_stage: true               # needs your metrics: block (GMP); prefix-cache hit rate, queue per pod.
+                                      # Counter totals read 2x high (vLLM v0.34 Rust frontend); count requests
+                                      # from request_lifecycle instead.
+
+    storage:
+      local_storage:
+        path: /results/gp-chat-{timestamp}
+      google_cloud_storage:
+        bucket_name: <bucket>
+        path: <folder>/<arm>/<deployment-name>/gp-chat/{timestamp}   # <arm>: t1-b, t1-e, t1-d, t2-b, ...
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: gp-chat
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      serviceAccountName: llm-d-modelserver   # SERVICE_ACCOUNT from pipeline/envs/<env>.env (needs GCS read + write)
+      initContainers:
+        - name: fetch-tokenizer               # tokenizer/config files only, no weights
+          image: <DOWNLOADER_IMAGE>           # from pipeline/envs/<env>.env
+          command: ["/bin/bash", "-c"]
+          args:
+            - gcloud storage rsync --recursive --exclude='.*\.(safetensors|bin|pth|pt)$'
+              gs://models_registry/google__gemma-4-31b-it /data/tokenizer
+          volumeMounts: [{name: data, mountPath: /data}]
+      containers:
+        - name: inference-perf
+          image: <INFERENCE_PERF_IMAGE>       # v0.7.1
+          args: ["--config_file", "/config/config.yml"]
+          env:
+            - {name: HF_HUB_OFFLINE, value: "1"}
+            - {name: TRANSFORMERS_OFFLINE, value: "1"}
+          resources:
+            requests: {cpu: "8", memory: 32Gi}
+          volumeMounts:
+            - {name: config, mountPath: /config}
+            - {name: data, mountPath: /data}
+            - {name: results, mountPath: /results}
+      volumes:
+        - {name: config, configMap: {name: gp-chat}}
+        - {name: data, emptyDir: {}}
+        - {name: results, emptyDir: {}}

@@ -1,0 +1,136 @@
+# Saturation probe for the general-purpose workloads (inference-perf v0.7.1): gp-chat.yaml traffic, but
+# inference-perf picks the load stages itself. Run once on arm E to choose the fixed stages for the real
+# comparison; never compare arms with it (each run picks different rates).
+#
+# How the sweep works (inference-perf load_generator.py):
+#   1. Probe: sends num_requests (2,000) in 5 s, then for up to timeout (60 s) samples every 0.5 s how fast
+#      requests complete. The saturation_percentile (95th) of those completion rates is the saturation rate.
+#   2. Stages: num_stages Poisson stages from 1 req/s up to that rate, evenly spaced (linear), stage_duration
+#      each. Rates are in the job log ("Saturation point estimated at ...") and in the per-stage report.
+#   The probe measures raw throughput, so the top stages are past what meets the SLO. The 95th percentile
+#   of short samples runs high; if the top three stages all collapse, the probe overshot (harmless).
+#
+# Then:
+#   1. Per stage, find goodput: requests with TTFT <= 1000 ms and TPOT <= 100 ms.
+#   2. Take the last stage with goodput >= 95%. Write fixed stages that cover 0.2 req/s to about two
+#      steps past it (e.g. break at 12 -> 0.2, 2, 4, 8, 10, 12, 14, 16) into gp-chat.yaml,
+#      gp-shared-prefix.yaml and gp-heavy-tail.yaml (heavy-tail: scale down, prefill-heavy), and update
+#      their total_count / num_prompts_per_group (>= sum of rate x duration).
+#
+# Fill in every <...>, then:
+#   kubectl apply -n <namespace> -f benchmarks/manual/gp-chat-sweep.yaml
+#   kubectl logs -n <namespace> -f job/gp-chat-sweep -c inference-perf
+# Rerun: kubectl delete job gp-chat-sweep -n <namespace>, then apply again.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gp-chat-sweep
+data:
+  config.yml: |
+    api:
+      type: completion
+      streaming: true
+      headers:
+        x-slo-ttft-ms: "1000"
+        x-slo-tpot-ms: "100"
+
+    server:
+      type: vllm
+      model_name: google/gemma-4-31B-it
+      base_url: <http://GATEWAY_IP>   # EPP: gateway address; no EPP: http://<name>-direct:8000
+      ignore_eos: true                # outputs are exactly the sampled length
+      wait_for: reachable
+
+    tokenizer:
+      pretrained_model_name_or_path: /data/tokenizer
+
+    data:
+      type: random
+      input_distribution:
+        type: lognormal
+        min: 50
+        max: 8000
+        mean: 1500
+        std_dev: 1500
+        total_count: 40000            # probe 2,000 + 10 x 180 s x mean rate; covers saturation up to ~40 req/s
+      output_distribution:
+        type: lognormal
+        min: 10
+        max: 1024
+        mean: 300
+        std_dev: 250
+        total_count: 40000
+
+    load:
+      type: poisson
+      sweep:
+        type: linear                  # stages evenly spaced from 1 req/s to the saturation rate
+        num_requests: 2000            # probe burst, sent in 5 s
+        timeout: 60                   # probe window; in-flight probe requests are then cancelled
+        saturation_percentile: 95
+        num_stages: 10                # 10 points so the SLO break is easy to place
+        stage_duration: 180
+      num_workers: 8
+      worker_max_concurrency: 300     # 8 x 300 = 2,400 >= the 2,000-request probe burst in flight
+      request_timeout: 840            # gateway timeoutSec 900 - 60
+      base_seed: 42
+
+    report:
+      request_lifecycle:
+        summary: true
+        per_stage: true
+        per_request: true             # exact SLO pass rate (goodput) per request
+        per_request_fields:           # timings only: raw prompts x ~15k requests would be GBs
+          request: false
+          response: false
+          info: false
+          response_chunks: false
+          computed_metrics: true
+      prometheus:
+        summary: true
+        per_stage: true               # needs your metrics: block (GMP); prefix-cache hit rate, queue per pod.
+                                      # Counter totals read 2x high (vLLM v0.34 Rust frontend); count requests
+                                      # from request_lifecycle instead.
+
+    storage:
+      local_storage:
+        path: /results/gp-chat-sweep-{timestamp}
+      google_cloud_storage:
+        bucket_name: <bucket>
+        path: <folder>/<arm>/<deployment-name>/gp-chat-sweep/{timestamp}   # <arm>: t1-b, t1-e, t1-d, t2-b, ...
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: gp-chat-sweep
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      serviceAccountName: llm-d-modelserver   # SERVICE_ACCOUNT from pipeline/envs/<env>.env (needs GCS read + write)
+      initContainers:
+        - name: fetch-tokenizer               # tokenizer/config files only, no weights
+          image: <DOWNLOADER_IMAGE>           # from pipeline/envs/<env>.env
+          command: ["/bin/bash", "-c"]
+          args:
+            - gcloud storage rsync --recursive --exclude='.*\.(safetensors|bin|pth|pt)$'
+              gs://models_registry/google__gemma-4-31b-it /data/tokenizer
+          volumeMounts: [{name: data, mountPath: /data}]
+      containers:
+        - name: inference-perf
+          image: <INFERENCE_PERF_IMAGE>       # v0.7.1
+          args: ["--config_file", "/config/config.yml"]
+          env:
+            - {name: HF_HUB_OFFLINE, value: "1"}
+            - {name: TRANSFORMERS_OFFLINE, value: "1"}
+          resources:
+            requests: {cpu: "8", memory: 32Gi}
+          volumeMounts:
+            - {name: config, mountPath: /config}
+            - {name: data, mountPath: /data}
+            - {name: results, mountPath: /results}
+      volumes:
+        - {name: config, configMap: {name: gp-chat-sweep}}
+        - {name: data, emptyDir: {}}
+        - {name: results, emptyDir: {}}

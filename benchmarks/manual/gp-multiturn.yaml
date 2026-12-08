@@ -1,0 +1,152 @@
+# General-purpose multi-turn chat (inference-perf v0.7.1): users holding conversations with think time.
+# Each turn resends the whole history, so the turn's prefix is cached on whichever pod served the last turn.
+#
+# Per conversation: 2,000-token shared system prompt + 0-1,000 per user; 2-20 turns (mean 6); per turn
+#   user input lognormal mean 200, reply lognormal mean 400; 3-15 s of user think time between turns.
+# The EPP should keep a conversation on its pod (prefix affinity on the growing history). Without it,
+#   7 of 8 turns land on a pod that never saw the conversation and re-read the whole history.
+# Load is concurrent users (conversation slots), not req/s: replay holds one slot per conversation.
+#   One turn cycle ~ reply (~10 s at 400 tokens) + think (~9 s) ~ 19 s, so req/s ~ users / 19.
+# Context: 3,000 + up to 20 x (2,000 + 1,024) can pass 32,768; the client drops the oldest turns to fit
+#   (max_model_len), which breaks that conversation's prefix like a real trimming client would.
+#
+# Arms (same pods and vLLM args; only base_url and the <arm> in the GCS path change):
+#   t1-b  no EPP:  base_url http://<name>-direct:8000
+#   t1-e  EPP:     base_url http://<GATEWAY_IP>
+#   Restart the vLLM pods (or POST /reset_prefix_cache on each) between arms.
+#
+# Fill in every <...>, then:
+#   kubectl apply -n <namespace> -f benchmarks/manual/gp-multiturn.yaml
+#   kubectl logs -n <namespace> -f job/gp-multiturn -c inference-perf
+# Rerun: kubectl delete job gp-multiturn -n <namespace>, then apply again.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gp-multiturn
+data:
+  config.yml: |
+    api:
+      type: completion
+      streaming: true
+      headers:
+        x-slo-ttft-ms: "1000"
+        x-slo-tpot-ms: "100"
+
+    server:
+      type: vllm
+      model_name: google/gemma-4-31B-it
+      base_url: <http://GATEWAY_IP>   # EPP: gateway address; no EPP: http://<name>-direct:8000
+      ignore_eos: true                # replies are exactly the sampled length
+      wait_for: reachable
+
+    tokenizer:
+      pretrained_model_name_or_path: /data/tokenizer
+
+    data:
+      type: conversation_replay
+      conversation_replay:
+        seed: 42
+        max_model_len: 32768          # = vLLM --max-model-len, so the client trims instead of getting a 400
+        num_conversations: 3500       # >= 19,520 requests / ~6 turns, and >= the largest stage (320)
+        shared_system_prompt_len: 2000
+        dynamic_system_prompt_len:    # per-user part (profile, retrieved notes)
+          type: uniform
+          min: 0
+          max: 1000
+        turns_per_conversation:
+          type: normal
+          min: 2
+          max: 20
+          mean: 6
+          std_dev: 4
+        input_tokens_per_turn:
+          type: lognormal
+          min: 10
+          max: 2000
+          mean: 200
+          std_dev: 250
+        output_tokens_per_turn:
+          type: lognormal
+          min: 10
+          max: 1024
+          mean: 400
+          std_dev: 300
+        tool_call_latency_sec:        # used here as user think time between a reply and the next turn;
+          type: uniform               # keeps the conversation's slot, so concurrency_level == active users
+          min: 3
+          max: 15
+
+    load:
+      type: concurrent
+      stages:                         # active users; ~req/s (users / 19 s per turn) in ()
+                                      # num_requests = 20 x users: ~3 conversations per slot
+        - {concurrency_level: 16, num_requests: 320}      # (~1)
+        - {concurrency_level: 64, num_requests: 1280}     # (~3)
+        - {concurrency_level: 128, num_requests: 2560}    # (~7)
+        - {concurrency_level: 192, num_requests: 3840}    # (~10)
+        - {concurrency_level: 256, num_requests: 5120}    # (~13)
+        - {concurrency_level: 320, num_requests: 6400}    # (~17)  expect saturation by here
+      num_workers: 8
+      worker_max_concurrency: 60      # 8 x 60 = 480 >= 1.5 x 320 slots
+      request_timeout: 840            # gateway timeoutSec 900 - 60
+      base_seed: 42
+
+    report:
+      request_lifecycle:
+        summary: true
+        per_stage: true
+        per_request: true             # exact SLO pass rate (goodput) per request
+        per_request_fields:           # timings only: raw prompts x ~15k requests would be GBs
+          request: false
+          response: false
+          info: false
+          response_chunks: false
+          computed_metrics: true
+      prometheus:
+        summary: true
+        per_stage: true               # needs your metrics: block (GMP); prefix-cache hit rate, queue per pod.
+                                      # Counter totals read 2x high (vLLM v0.34 Rust frontend); count requests
+                                      # from request_lifecycle instead.
+
+    storage:
+      local_storage:
+        path: /results/gp-multiturn-{timestamp}
+      google_cloud_storage:
+        bucket_name: <bucket>
+        path: <folder>/<arm>/<deployment-name>/gp-multiturn/{timestamp}   # <arm>: t1-b, t1-e, t1-d, t2-b, ...
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: gp-multiturn
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      serviceAccountName: llm-d-modelserver   # SERVICE_ACCOUNT from pipeline/envs/<env>.env (needs GCS read + write)
+      initContainers:
+        - name: fetch-tokenizer               # tokenizer/config files only, no weights
+          image: <DOWNLOADER_IMAGE>           # from pipeline/envs/<env>.env
+          command: ["/bin/bash", "-c"]
+          args:
+            - gcloud storage rsync --recursive --exclude='.*\.(safetensors|bin|pth|pt)$'
+              gs://models_registry/google__gemma-4-31b-it /data/tokenizer
+          volumeMounts: [{name: data, mountPath: /data}]
+      containers:
+        - name: inference-perf
+          image: <INFERENCE_PERF_IMAGE>       # v0.7.1
+          args: ["--config_file", "/config/config.yml"]
+          env:
+            - {name: HF_HUB_OFFLINE, value: "1"}
+            - {name: TRANSFORMERS_OFFLINE, value: "1"}
+          resources:
+            requests: {cpu: "8", memory: 32Gi}
+          volumeMounts:
+            - {name: config, mountPath: /config}
+            - {name: data, mountPath: /data}
+            - {name: results, mountPath: /results}
+      volumes:
+        - {name: config, configMap: {name: gp-multiturn}}
+        - {name: data, emptyDir: {}}
+        - {name: results, emptyDir: {}}
