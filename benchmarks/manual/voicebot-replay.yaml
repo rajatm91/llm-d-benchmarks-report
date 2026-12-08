@@ -51,7 +51,8 @@ data:
                                       # + 200 fits; without it the client never trims (default 225,000).
                                       # Trimming shifts the history and breaks the prefix cache, so keep it
                                       # equal to the server limit, never lower.
-        num_conversations: 500        # >= largest concurrency_level (160) and >= 6,400 requests / ~14 turns
+        num_conversations: 800        # pool resets each stage: >= largest stage's conversations (6,400 / ~14
+                                      # turns + 160 slots ~ 620), else a reused one replays its first turn
         shared_system_prompt_len: 13500
         dynamic_system_prompt_len:    # per-call part of the 14k prompt (customer data, etc.)
           type: uniform
@@ -134,6 +135,7 @@ spec:
       containers:
         - name: inference-perf
           image: <INFERENCE_PERF_IMAGE>       # v0.7.1
+          command: ["inference-perf"]   # the image may have no ENTRYPOINT
           args: ["--config_file", "/config/config.yml"]
           env:
             - {name: HF_HUB_OFFLINE, value: "1"}

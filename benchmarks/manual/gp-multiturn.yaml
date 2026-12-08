@@ -47,7 +47,8 @@ data:
       conversation_replay:
         seed: 42
         max_model_len: 32768          # = vLLM --max-model-len, so the client trims instead of getting a 400
-        num_conversations: 3500       # >= 19,520 requests / ~6 turns, and >= the largest stage (320)
+        num_conversations: 3500       # pool resets each stage: >= largest stage's conversations (6,400 / ~6 turns
+                                      # + 320 slots ~ 1,400), else a reused one replays its first turn
         shared_system_prompt_len: 2000
         dynamic_system_prompt_len:    # per-user part (profile, retrieved notes)
           type: uniform
@@ -136,6 +137,7 @@ spec:
       containers:
         - name: inference-perf
           image: <INFERENCE_PERF_IMAGE>       # v0.7.1
+          command: ["inference-perf"]   # the image may have no ENTRYPOINT
           args: ["--config_file", "/config/config.yml"]
           env:
             - {name: HF_HUB_OFFLINE, value: "1"}

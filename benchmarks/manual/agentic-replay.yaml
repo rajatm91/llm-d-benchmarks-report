@@ -140,6 +140,7 @@ spec:
       containers:
         - name: inference-perf
           image: <INFERENCE_PERF_IMAGE>       # v0.7.1
+          command: ["inference-perf"]   # the image may have no ENTRYPOINT
           args: ["--config_file", "/config/config.yml"]
           env:
             - {name: HF_HUB_OFFLINE, value: "1"}
