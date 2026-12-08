@@ -1,0 +1,17 @@
+## Arm C (EPP overhead): router values for profiles/gemma-4-31b-g4-384-gke.yaml.
+## Requests go through the Gateway and the EPP, but the EPP picks a pod at random: no prefix or load signal.
+## Compare with arm B (no EPP, docs/guides/08-direct-baseline.md) at the 0.2 req/s stage: the TTFT gap
+## there is the cost of the EPP hop itself. At higher load it should route no better than arm B.
+## Layer AFTER guides/optimized-baseline/router/optimized-baseline.values.yaml (this replaces its plugins file).
+router:
+  epp:
+    pluginsCustomConfig:
+      optimized-baseline-plugins.yaml: |
+        apiVersion: llm-d.ai/v1
+        kind: EndpointPickerConfig
+        plugins:
+        - type: random-picker
+        schedulingProfiles:
+        - name: default
+          plugins:
+          - pluginRef: random-picker

@@ -1,5 +1,5 @@
-## Router values for profiles/gemma-4-31b-g4-384-gke.yaml: the optimized-baseline plugin graph with
-## peakPrefillThroughput set for Gemma 4 31B on RTX PRO 6000 (docs/fine-tuning.md).
+## Arm E0 (guide defaults): router values for profiles/gemma-4-31b-g4-384-gke.yaml.
+## The optimized-baseline plugin graph, defaults, with peakPrefillThroughput set for Gemma 4 31B on RTX PRO 6000 (docs/fine-tuning.md).
 ## Layer AFTER guides/optimized-baseline/router/optimized-baseline.values.yaml (this replaces its plugins file).
 router:
   epp:

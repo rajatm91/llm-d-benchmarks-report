@@ -1,0 +1,23 @@
+## Arm D (load-aware only): router values for profiles/gemma-4-31b-g4-384-gke.yaml.
+## Arm E without the prefix-cache-affinity-filter: the same two load scorers, no prefix routing.
+## E vs D on gp-shared-prefix.yaml is what prefix affinity is worth; D vs B is what load balancing is worth.
+## Layer AFTER guides/optimized-baseline/router/optimized-baseline.values.yaml (this replaces its plugins file).
+router:
+  epp:
+    pluginsCustomConfig:
+      optimized-baseline-plugins.yaml: |
+        apiVersion: llm-d.ai/v1
+        kind: EndpointPickerConfig
+        plugins:
+        - type: inflight-load-producer
+        - type: token-load-scorer
+          parameters:
+            queueThresholdTokens: 16384   # same as arm E
+        - type: active-request-scorer
+        schedulingProfiles:
+        - name: default
+          plugins:
+          - pluginRef: token-load-scorer
+            weight: 1
+          - pluginRef: active-request-scorer
+            weight: 1
