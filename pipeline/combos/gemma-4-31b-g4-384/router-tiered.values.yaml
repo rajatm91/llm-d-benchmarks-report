@@ -1,0 +1,39 @@
+## Router values for profiles/gemma-4-31b-tiered-g4-384-gke.yaml: arm E (router-e-tuned.values.yaml) with
+## one prefix index sized for GPU + CPU-tier blocks, so the prefix-cache-affinity-filter counts a CPU-tier
+## hit as "warm" (the pattern combos/gemma-4-31b-g4/router.values.yaml uses for P/D + CPU tier).
+## Layer AFTER guides/optimized-baseline/router/optimized-baseline.values.yaml.
+router:
+  epp:
+    pluginsCustomConfig:
+      optimized-baseline-plugins.yaml: |
+        apiVersion: llm-d.ai/v1
+        kind: EndpointPickerConfig
+        plugins:
+        # Fixed capacity: autoTune would size from GPU blocks only and forget the CPU tier.
+        # lruCapacityPerServer below is a placeholder: the pipeline recomputes it at render from the
+        # profile's modelserver.kvCache and cpu_bytes_to_use (docs/fine-tuning.md).
+        - type: approx-prefix-cache-producer
+          parameters:
+            autoTune: false
+            blockSizeTokens: 64
+            lruCapacityPerServer: 33700
+        - type: inflight-load-producer
+        - type: prefix-cache-affinity-filter
+          parameters:
+            # Calibrated 2026-12-08 (FP8 weights + FP8 KV, TP=1, max_num_batched_tokens 8192), cold prefill.
+            # CPU-tier restores are slower than HBM hits; calibration doesn't see them.
+            peakPrefillThroughput: 8023
+            maxTTFTPenaltyMs: 1000
+        - type: token-load-scorer
+          parameters:
+            queueThresholdTokens: 16384
+        - type: active-request-scorer
+        schedulingProfiles:
+        - name: default
+          plugins:
+          - pluginRef: prefix-cache-affinity-filter   # no weighted prefix scorer after it (see its docs)
+          - pluginRef: token-load-scorer
+            weight: 1
+          - pluginRef: active-request-scorer
+            weight: 1
+          # max-score-picker is auto-injected
