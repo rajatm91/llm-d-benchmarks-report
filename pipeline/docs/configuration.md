@@ -125,7 +125,7 @@ model: Qwen/Qwen3-32B                # required
 strategy: baseline                   # required
 modelAlias: ""                       # default: last part of model
 draftModel: ""
-speculativeConfig: {num_speculative_tokens: 5}
+speculativeConfig: {}                # with draftModel or for MTP/ngram: {method: ..., num_speculative_tokens: N}
 modelserver:
   overlay: guides/optimized-baseline/modelserver/gpu/vllm/base   # required
   components: []
@@ -184,7 +184,7 @@ waitTimeout: 60m
 | Field | What and when |
 | --- | --- |
 | `draftModel` | HF id of a draft or EAGLE model with the same tokenizer. Weights come from GCS like the main model. Rejected on overlays that already set speculative decoding (GLM-5.2 MTP). |
-| `speculativeConfig` | Map passed as `--speculative-config`. Default `{num_speculative_tokens: 5}`; `model` is filled from `draftModel` (setting it yourself is an error). Without `draftModel`, needs a `method` that brings its own drafter (`mtp`, `ngram`). |
+| `speculativeConfig` | Map passed as `--speculative-config`. Required whenever speculative decoding is on, with both `method` and `num_speculative_tokens`: `draft_model`, `eagle` or `eagle3` with `draftModel`; `mtp` with a separate MTP checkpoint in `draftModel` (Gemma 4 `-assistant`) or without one (built-in MTP layers); `ngram` without. `num_speculative_tokens` is a positive integer. `model` is filled from `draftModel` (setting it yourself is an error). |
 
 `--speculative-config` is added only when one of the two is set. On P/D and wide-EP the render warns: upstream does not cover draft models there.
 

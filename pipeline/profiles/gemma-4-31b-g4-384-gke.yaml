@@ -8,6 +8,7 @@ model: google/gemma-4-31B-it
 strategy: g4-384                          # -> name gemma-4-31b-it-g4-384-vllm
 draftModel: google/gemma-4-31B-it-assistant   # speculative decoding draft (same tokenizer)
 speculativeConfig:                        # "model" is filled in from draftModel
+  method: mtp                             # the -assistant checkpoint loads as gemma4_mtp (vLLM v0.34 speculative.py)
   num_speculative_tokens: 4
 llmdRef: 378b42d18dabe0b9c4ced4e6f3670d93b52db08e   # llm-d/llm-d tag v1.0.0
 modelserver:
