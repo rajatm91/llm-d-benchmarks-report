@@ -1,0 +1,67 @@
+# Gemma 4 31B-it on 1 x g4-standard-384 (8 x NVIDIA RTX PRO 6000, 96 GB each), 8 replicas x TP=1 plus a
+# CPU KV tier: vLLM's native OffloadingConnector keeps prefixes evicted from HBM in host RAM (100 GiB per
+# pod) and loads them back instead of recomputing the prefill. Same args as gemma-4-31b-g4-384-gke
+# otherwise, so the two compare as "with vs without the CPU tier".
+#   Why: a pod's HBM holds ~30-45 cached 6k prefixes (FP8 KV, plus ~0.4 GB of sliding-window state each);
+#   100 GiB of RAM holds ~150 more. Helps shared-prefix, multi-turn and agentic traffic; gp-chat (unique
+#   prompts) only pays the offload copies.
+#   Memory per pod 140Gi (combos/g4-384-tiered-cpu) x 8 = 1,120Gi of the node's ~1,440 GB.
+#   Uses the same 8 GPUs and Gateway as gemma-4-31b-g4-384-gke: delete that deployment first.
+model: google/gemma-4-31B-it
+strategy: tiered-g4-384                   # -> name gemma-4-31b-it-tiered-g4-384-vllm
+draftModel: google/gemma-4-31B-it-assistant   # speculative decoding draft (same tokenizer)
+speculativeConfig:                        # "model" is filled in from draftModel
+  num_speculative_tokens: 4
+llmdRef: 378b42d18dabe0b9c4ced4e6f3670d93b52db08e   # llm-d/llm-d tag v1.0.0
+modelserver:
+  overlay: guides/optimized-baseline/modelserver/gpu/vllm/base
+  image: docker.io/vllm/vllm-openai:v0.34.0
+  components:
+    - combos/g4-384-tiered-cpu              # pod memory 140Gi, /dev/shm 110Gi for the CPU tier
+  tensorParallel: 1                       # whole model on one 96 GB GPU (BF16 ~62.5 GB, FP8 ~31 GB)
+  replicas: 8                             # 1 node x 8 GPUs / tensorParallel 1
+  args:
+    - --max-model-len=32768               # longest prompt + reply accepted
+    - --quantization=fp8_per_tensor       # online FP8 weights: ~31 GB instead of ~62.5 GB, more room for KV.
+    - --kv-cache-dtype=fp8                # FP8 KV (e4m3, scale 1.0): ~2x the tokens and requests in cache.
+    - --enable-prefix-caching             # vLLM's default; pinned because the EPP's prefix routing depends on it
+    - --max-num-batched-tokens=8192
+    - --max-num-seqs=64                   # running-batch cap (default 1024): bounds TPOT, and excess load waits
+    - --long-prefill-token-threshold=2048 # one long prompt takes at most 2,048 of the 8,192 budget per step,
+    - --long-prefill-token-threshold-adaptive  # so short prompts behind a 24k one still prefill in one step.
+    - --enable-auto-tool-choice           # tool calling on /v1/chat/completions; accepted as a no-op by the
+    - --tool-call-parser=gemma4           # Rust frontend: unified gemma4 parser (tools + reasoning)
+    - --reasoning-parser=gemma4           # splits thinking from the answer when a request enables thinking
+    - --chat-template=/vllm-workspace/examples/tool_chat_template_gemma4.jinja  # vLLM's Gemma 4 tool template,
+    - --performance-mode=interactivity    # CUDA graph per step size 1-32 tokens (~6 reqs at 4 drafts), then every 8
+    - --language-model-only               # text only: vision/audio encoders not loaded, memory goes to KV cache
+    - --kv-transfer-config={"kv_connector":"OffloadingConnector","kv_role":"kv_both","kv_connector_extra_config":{"cpu_bytes_to_use":107374182400}}
+                                          # CPU tier: 100 GiB per pod (in /dev/shm; see the combo)
+    - --no-disable-hybrid-kv-cache-manager  # Gemma 4's sliding and full layers have different head dims:
+                                          # the OffloadingConnector would turn the hybrid manager off and vLLM
+                                          # would fail to start (llm-d docs/architecture/kv-management/kv-offloader.md)
+  kvCache:                               # sizes the router's GPU + CPU prefix index (docs/fine-tuning.md)
+    # ESTIMATES from the BF16 g4-96 measurement (25.77 GiB, 183,793 tokens, 150,551 B/token) scaled to FP8
+    # weights + FP8 KV. Replace with './deploy.sh profiles/gemma-4-31b-tiered-g4-384-gke.yaml --kv-cache'.
+    gpuTokens: 700000
+    bytesPerToken: 75276
+  env:
+    VLLM_USE_RUST_FRONTEND: "1"           # Rust API frontend (vLLM >= v0.34.0; binary must be in the image)
+router:
+  chartVersion: v1.0.0
+  values:
+    - guides/optimized-baseline/router/optimized-baseline.values.yaml
+    - combos/gemma-4-31b-g4-384/router-tiered.values.yaml   # arm E + GPU/CPU prefix index
+  set:
+    - router.epp.image.tag=v1.0.0
+gateway:
+  provider: gke                           # renders HealthCheckPolicy + GCPBackendPolicy (else every request 503s)
+  name: llm-d-gemma-gateway        # its own Gateway, so it runs alongside gemma-4-31b-pd-tiered-g4-gke
+                                          # (two catch-all "/" routes on one Gateway conflict). Create it once:
+                                          # guide 07's gemma-gateway.yaml with this metadata.name
+  # no namespace: the Gateway lives in the deployment's NAMESPACE (env file), e.g. kserve-poc
+  timeoutSec: 900                         # load balancer backend timeout (chart default 300s) for long generations
+
+weights:
+  gcsUri: gs://models_registry/google__gemma-4-31b-it
+  draftGcsUri: gs://models_registry/google__gemma-4-31b-it-assistant

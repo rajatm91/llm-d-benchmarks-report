@@ -1,0 +1,27 @@
+# Pod memory for a vLLM native CPU KV tier on 1 x g4-standard-384 (8 replicas x TP=1, ~1,440 GB RAM).
+# Layer on guides/optimized-baseline/modelserver/gpu/vllm/base. The tier itself is the
+# --kv-transfer-config arg in the profile (OffloadingConnector, cpu_bytes_to_use).
+#
+# vLLM keeps the CPU tier in /dev/shm, so tier size, shm sizeLimit and pod memory move together:
+#   cpu_bytes_to_use 100 GiB -> shm 110Gi -> memory 140Gi per pod; x 8 = 1,120Gi of the node's RAM.
+#   Check the node's allocatable memory before raising it (kubectl describe node | grep -A6 Allocatable).
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - target: {kind: Deployment}
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: any
+      spec:
+        template:
+          spec:
+            containers:
+              - name: modelserver
+                resources:
+                  limits: {memory: 140Gi}
+                  requests: {memory: 140Gi}
+            volumes:
+              - name: shm
+                emptyDir: {medium: Memory, sizeLimit: 110Gi}
