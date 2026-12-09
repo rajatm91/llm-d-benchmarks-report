@@ -5,6 +5,7 @@ model: Qwen/Qwen3-32B
 strategy: baseline-specdec
 draftModel: Qwen/Qwen3-0.6B
 speculativeConfig:
+  method: draft_model
   num_speculative_tokens: 5
 modelserver:
   overlay: guides/optimized-baseline/modelserver/gpu/vllm/base

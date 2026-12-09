@@ -110,7 +110,8 @@ A small model with the same tokenizer drafts for the big one. Its weights come f
 model: Qwen/Qwen3-32B
 strategy: baseline-specdec                # different strategy → different name from plain baseline
 draftModel: Qwen/Qwen3-0.6B               # same tokenizer; fetched from gs://models_registry/qwen__qwen3-0.6b/
-speculativeConfig:                        # optional; "model" is filled in from draftModel
+speculativeConfig:                        # required; "model" is filled in from draftModel
+  method: draft_model                     # eagle / eagle3 for an EAGLE head
   num_speculative_tokens: 5
 modelserver:
   overlay: guides/optimized-baseline/modelserver/gpu/vllm/base

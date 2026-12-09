@@ -17,7 +17,7 @@ MODEL_ALIAS=""                 # short model slug when the HF name makes NAME to
 MODEL_GCS_URI=""               # weights.gcsUri (required): gs:// folder with the model files at the top
 DRAFT_GCS_URI=""               # weights.draftGcsUri (required with draftModel)
 DRAFT_MODEL=""                 # HF id of a draft / EAGLE model for speculative decoding
-SPEC_CONFIG='{"num_speculative_tokens": 5}'   # vLLM --speculative-config; "model" is filled from DRAFT_MODEL
+SPEC_CONFIG=""                 # vLLM --speculative-config (method + num_speculative_tokens); "model" is filled from DRAFT_MODEL
 MS_ARGS_JSON='[]'; MS_TP=""; MS_REPLICAS=""   # modelserver.args / tensorParallel / replicas
 MS_IMAGE=""                    # modelserver.image: replaces the overlay's vLLM image
 MS_ENV_JSON='{}'               # modelserver.env: env vars on the vLLM containers
@@ -72,9 +72,16 @@ load_profile() {
       ["MODEL_GCS_URI", .weights.gcsUri], ["DRAFT_GCS_URI", .weights.draftGcsUri], ["LLMD_REF", .llmdRef], ["WAIT_TIMEOUT", .waitTimeout] ]
     | .[] | select(.[1] != null) | .[0] + "=" + (.[1] | tostring | @sh)' "$PROFILE")"
 
-  # speculativeConfig needs either a draftModel or a self-contained method (mtp, ngram, ...)
-  [[ $(yq '.speculativeConfig != null and .draftModel == null and .speculativeConfig.method == null' "$PROFILE") == false ]] ||
-    die "speculativeConfig needs draftModel, or a method that brings its own drafter (e.g. method: mtp)"
+  # speculative decoding (draftModel or speculativeConfig): speculativeConfig must name the method and the
+  # draft length explicitly; vLLM would otherwise guess the method from the draft model's config
+  if [[ $(yq '.draftModel != null or .speculativeConfig != null' "$PROFILE") == true ]]; then
+    [[ $(yq '((.speculativeConfig.method | tag) == "!!str") and (.speculativeConfig.method != "")' "$PROFILE") == true ]] ||
+      die "speculativeConfig.method is required with speculative decoding (draft_model, eagle, eagle3, mtp, ngram, ...)"
+    [[ $(yq '((.speculativeConfig.num_speculative_tokens | tag) == "!!int") and (.speculativeConfig.num_speculative_tokens > 0)' "$PROFILE") == true ]] ||
+      die "speculativeConfig.num_speculative_tokens is required with speculative decoding: a positive integer"
+    [[ $(yq '(.draftModel != null) or (.speculativeConfig.method != "draft_model")' "$PROFILE") == true ]] ||
+      die "speculativeConfig.method: draft_model needs draftModel"
+  fi
   # weights: no derived path, the profile names the GCS folder(s)
   [[ $MODEL_GCS_URI == gs://?* ]] || die "weights.gcsUri is required: gs:// folder of $MODEL's files (got '$MODEL_GCS_URI')"
   [[ -z $DRAFT_MODEL || $DRAFT_GCS_URI == gs://?* ]] || die "weights.draftGcsUri is required with draftModel: gs:// folder of $DRAFT_MODEL's files (got '$DRAFT_GCS_URI')"
