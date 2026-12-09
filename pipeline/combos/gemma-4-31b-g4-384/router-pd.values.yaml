@@ -23,10 +23,11 @@ router:
         - type: inflight-load-producer
         - type: prefix-cache-affinity-filter
           parameters:
-            # 2026-12-08: Gemma 4 31B-it FP8 weights + FP8 KV, RTX PRO 6000, TP=1, max_num_batched_tokens
-            # 8192, measured on an aggregated pod. The P/D path adds the NIXL transfer and the sidecar hop,
-            # so the real ceiling is lower: re-run calibrate.sh through this deployment and replace.
-            peakPrefillThroughput: 8023
+            # calibrate.sh 2026-12-09 through the Gateway (full P/D path: prefill + NIXL transfer + sidecar
+            # hop): Gemma 4 31B-it FP8 weights + FP8 KV, RTX PRO 6000, TP=1, CHUNK_SIZE 8192
+            # (= max_num_batched_tokens). Raw prefill on one pod is 8023: 8192/3730 - 8192/8023 = ~1.2 s of
+            # handoff per 8k prompt (~0.75 GB of KV over host memory + TCP).
+            peakPrefillThroughput: 3730
             maxTTFTPenaltyMs: 1000          # arm E: leave a warm pod once its queue costs > 1 s of TTFT
         - type: token-load-scorer
           parameters:

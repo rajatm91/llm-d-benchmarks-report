@@ -38,7 +38,7 @@ router:
   chartVersion: v1.0.0
   values:
     - guides/pd-disaggregation/router/pd-disaggregation.values.yaml
-    - combos/gemma-4-31b-g4-384/router-pd.values.yaml   # arm E tuning on prefill; peakPrefillThroughput 8023 (aggregated; recalibrate)
+    - combos/gemma-4-31b-g4-384/router-pd.values.yaml   # arm E tuning on prefill; peakPrefillThroughput 3730 (P/D path)
   set:
     - router.epp.image.tag=v1.0.0
 gateway:
