@@ -21,6 +21,7 @@ modelserver:
     - --quantization=fp8_per_tensor       # online FP8 weights: ~31 GB instead of ~62.5 GB, more room for KV.
     - --kv-cache-dtype=fp8                # FP8 KV on both roles (NIXL copies blocks as-is, so they must match)
     - --enable-prefix-caching             # pinned: the EPP's prefix routing to prefill pods depends on it
+    - --enable-prompt-tokens-details      # usage.prompt_tokens_details.cached_tokens per request (prefix hits)
     - --max-num-batched-tokens=8192       # = the router's peakPrefillThroughput calibration chunk
     - --max-num-seqs=64                   # decode running-batch cap: bounds TPOT, excess load waits
     - --long-prefill-token-threshold=2048 # one long prompt takes at most 2,048 of the 8,192 budget per step
