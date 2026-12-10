@@ -79,19 +79,40 @@ data:
 
     load:
       type: trace_session_replay
-      stages:                         # sessions running at once; each stage runs the next num_sessions
-                                      # sessions of the filtered corpus (no reuse across stages)
-                                      # num_sessions = 4 x concurrency: total 1,376 of the 5,155 sessions
-        - {concurrent_sessions: 8, num_sessions: 32}
-        - {concurrent_sessions: 16, num_sessions: 64}
-        - {concurrent_sessions: 32, num_sessions: 128}
-        - {concurrent_sessions: 64, num_sessions: 256}
-        - {concurrent_sessions: 96, num_sessions: 384}
-        - {concurrent_sessions: 128, num_sessions: 512}
+      stages:                         # sessions running at once, for a fixed 600 s window each
+                                      # duration: the stage stops dispatching at 600 s; sessions still running
+                                      # are cut short and kept out of the session counts, their finished
+                                      # requests still count. On 2026-12-08 each stage instead ran a fixed
+                                      # num_sessions to completion, so its last minutes had few sessions left
+                                      # and req/s at 128 fell below 96 while latency stayed flat: a tail
+                                      # effect, not saturation. A fixed window measures steady state.
+                                      # No num_sessions: inference-perf rejects it next to duration. Each stage
+                                      # draws the next sessions of the corpus; at the ~0.5 sessions/s seen at
+                                      # 96 that is ~300 per stage, ~2,000 over all 9, under the 5,155 filtered,
+                                      # so no session replays (the corpus would wrap if it ran out).
+        - {concurrent_sessions: 8, duration: 600}
+        - {concurrent_sessions: 16, duration: 600}
+        - {concurrent_sessions: 32, duration: 600}
+        - {concurrent_sessions: 64, duration: 600}
+        - {concurrent_sessions: 96, duration: 600}
+        - {concurrent_sessions: 128, duration: 600}
+        - {concurrent_sessions: 160, duration: 600}   # above 128: no EPP saturated near
+        - {concurrent_sessions: 192, duration: 600}   # 64-96 sessions; EPP and tiered had
+        - {concurrent_sessions: 256, duration: 600}  # not, so push past 128
       num_workers: 8
-      worker_max_concurrency: 32      # 8 x 32 = 256 >= 128 sessions x 1-2 calls in flight
+      worker_max_concurrency: 64      # 8 x 64 = 512 >= 256 sessions x 1-2 calls in flight
       request_timeout: 840            # gateway timeoutSec 900 - 60
       base_seed: 42
+
+    metrics:                          # server-side metrics per stage, from Google Cloud Managed Prometheus:
+      type: prometheus                # vllm:kv_cache_usage_perc, num_requests_waiting/running, num_preemptions,
+      prometheus:                     # prefix_cache_hits/queries (HBM) and external_prefix_cache_hits/queries
+        google_managed: true          # (the OffloadingConnector's CPU tier, tiered deployment only).
+        scrape_interval: 15           # = the vLLM PodMonitoring interval
+        filters:                      # only this deployment's vLLM pods
+          - 'namespace="<namespace>"'
+          - 'pod=~"<deployment-name>-.*"'
+                                      # The Job's service account needs roles/monitoring.viewer on the project.
 
     report:
       request_lifecycle:
