@@ -61,12 +61,12 @@ replace its assumed numbers with measured ones.
   `llm-d-benchmark-reports/<setup>/<arm>/<day>/<workload>/<run-id>/`: `config.yaml` (JSON
   content) and `stage_N_lifecycle_metrics.json` per stage.
 - `llm-d-benchmark-reports/build_report_data.py` already flattens runs into `stages.json`: per-stage
-  p90 TTFT and TPOT, input and output tokens/s, and prompt and cached tokens. The `llmd-runs` module
+  p90 TTFT and TPOT, input and output tokens/s, and prompt and cached tokens. `pricing/src/llmd_pricing/runs.py`
   takes that parsing logic over, so the service and the report read runs the same way. That folder is
   untracked in git today (see "Left to the builder").
 - Count requests from `request_lifecycle`, not Prometheus counters, which read 2× high on the vLLM
   v0.34 Rust frontend (as in the test plan).
-- Python 3.12+, managed as a uv workspace. Runtime dependencies are FastAPI, uvicorn and
+- Python 3.12+, `pricing/` managed with uv. Runtime dependencies are FastAPI, uvicorn and
   python-multipart only. Storage is SQLite through the standard-library `sqlite3` module, with no
   ORM. No pandas or numpy: the fit is small enough for a hand-written least-squares solve.
 - SQLite means one writer: the service runs as a single replica with its database file on a
@@ -96,7 +96,7 @@ Second round (the owner asked for A to run as a service with a SQLite store):
 | 2 | Standard-library `http.server` + SQLite | No dependencies; hand-written routing, multipart parsing (`cgi` is gone in 3.13) and validation | Rejected |
 | 3 | CLI writes SQLite, publishes rate-card JSON to a GCS bucket | Least code; no page for the platform team, billing reads files not an API | Rejected |
 
-The owner also asked for the repo to become multi-module (see "Repository layout").
+The owner also asked for the repo to be organised as three modules: pipeline, benchmarks and pricing (see "Repository layout").
 
 ## The pricing model (decided)
 
@@ -208,26 +208,32 @@ the fit, is a finding to report, not a reason to re-tune by hand.
 
 ## Repository layout
 
-A uv workspace at the repo root. The shell and YAML parts stay where they are, because the pipeline
-scripts and docs use their paths.
+The repo has three top-level modules. `pipeline/` (deploy) and `benchmarks/` (workload configs and
+test plans) stay as they are. `pricing/` is new and holds everything in this design:
 
 ```
-pyproject.toml                 # uv workspace root: members = ["packages/*"]
-uv.lock
-packages/
-  llmd-runs/                   # parse inference-perf v0.7.1 run folders and .tar.gz uploads
-    src/llmd_runs/             #   into run + stage records (logic from build_report_data.py)
-  llmd-pricing/                # pure pricing math, no I/O: cost/hr, knee per tier, mix, rate card,
-    src/llmd_pricing/          #   rounding, recovery, w/c fit
-  pricing-service/             # FastAPI app, SQLite store, auth, calculator page
-    src/pricing_service/
-deploy/pricing-service/        # Dockerfile, Kubernetes manifests
-pipeline/  benchmarks/  docs/  # unchanged
+pipeline/                      # module 1: deploy profiles and scripts (unchanged)
+benchmarks/                    # module 2: inference-perf workloads and test plans (unchanged)
+pricing/                       # module 3: the pricing service
+  pyproject.toml               #   one Python project, managed with uv
+  uv.lock
+  src/llmd_pricing/
+    runs.py                    #   parse inference-perf v0.7.1 run folders and .tar.gz uploads
+                               #   into run + stage records (logic from build_report_data.py)
+    model.py                   #   pure pricing math, no I/O: cost/hr, knee per tier, mix,
+                               #   rate card, rounding, recovery
+    fit.py                     #   w/c least-squares fit
+    store.py                   #   SQLite schema, migrations, queries
+    api.py                     #   FastAPI app and auth
+    static/                    #   calculator page
+  tests/
+  Dockerfile
+  deploy/                      #   Kubernetes manifests
+docs/                          # shared design docs and plans
 ```
 
-Each package has its own `pyproject.toml` and `tests/`. `pricing-service` depends on the other two.
-`llmd-pricing` depends on nothing, so a billing system or notebook can import the same math.
-Switching `build_report_data.py` over to `llmd-runs` is out of scope for v1 (my call).
+`model.py` imports nothing from the service, so a billing system or notebook can reuse the math.
+Switching `build_report_data.py` over to `runs.py` is out of scope for v1 (my call).
 
 ## The service
 
@@ -279,7 +285,7 @@ for the database, in the same GKE cluster as llm-d. SQLite runs in WAL mode.
 
 ## Tests
 
-- **Formula:** with the sample's inputs and the 10–11 Dec tiered runs, `llmd-pricing` reproduces
+- **Formula:** with the sample's inputs and the 10–11 Dec tiered runs, `model.py` reproduces
   unrounded prices matching the sample (₹350 per hour, ₹3.12 input, ₹12.47 output, ₹0.312
   cached, ₹2.06 blended, Standard tier), published prices equal to those rounded up to the paisa, and
   recovery of 105 / 85 / 116 / 49%.
@@ -299,7 +305,7 @@ for the database, in the same GKE cluster as llm-d. SQLite runs in WAL mode.
   `fixed` distribution). With `ignore_eos: true` the output length is exact either way.
 - Stage plans for each shape cell. Use a sweep first, then fixed stages, as in phase 1 of
   `gp-test-plan.md`.
-- How `llmd-runs` finds setup, arm, day and workload in an upload: from the folder path, as
+- How `runs.py` finds setup, arm, day and workload in an upload: from the folder path, as
   `build_report_data.py` does, or from `config.yaml`.
 - Whether `llm-d-benchmark-reports/` (scripts and results) is committed, or only the scripts.
 - The layout of the rate-card view on the calculator page.
