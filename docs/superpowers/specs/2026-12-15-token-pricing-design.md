@@ -19,12 +19,13 @@ A throwaway sample calculator already shows the formula working on the 10–11 D
 
 With the g4-standard-384 priced as 8 × g4-standard-48 at a ₹3,33,000 1-yr CUD each, 15% overhead, 50% utilization and a 60/20/20
 multiturn/chat/agentic mix, it gives ₹3.12 per 1M input, ₹12.47 per 1M output and ₹2.06 per 1M
-blended. This design turns that calculator into a repeatable tool, and adds the benchmarks that
+blended. This design turns that calculator into an internal pricing service, and adds the benchmarks that
 replace its assumed numbers with measured ones.
 
 ## Goals
 
-- One command turns a pricing config plus benchmark results into a rate card per model: input,
+- The platform team uploads benchmark runs to a service, sets the pricing inputs, and publishes a
+  rate card per model: input,
   cached input and output prices per 1M tokens, plus a blended price for a stated traffic mix.
   Prices are in ₹, with US$ alongside.
 - Every price carries its provenance: the run IDs, the knee stage per workload, every input value and
@@ -33,12 +34,15 @@ replace its assumed numbers with measured ones.
 - The output-token and cached-input weights are **fitted from benchmark runs**, not assumed.
 - A recovery check shows, per workload, whether the rate card recovers that workload's GPU cost. Any
   workload outside 90–110% is flagged.
-- A new benchmark run, a CUD change or a new model means editing YAML and re-running. No code change.
+- A new benchmark run, a CUD change or a new model means uploading runs and publishing a new rate
+  card version. No code change.
+- A billing or chargeback system can later pull the current rate card, or any earlier version, over
+  an API. A published version never changes.
 
 ## Non-goals
 
 - Metering, billing, invoicing or quota enforcement. This produces prices; something else charges them.
-- A customer-facing portal. The sample calculator may later read this tool's output, but it is not part of this project.
+- A portal for consuming teams. The service's calculator page is for the platform team only.
 - Market or competitor pricing. Bedrock, Vertex and Sarvam prices are context only.
 - Prices for setups other than the one being sold. Direct and EPP-only runs can be priced for
   comparison, but only tiered CPU KV + EPP is published for Gemma 4 31B.
@@ -56,15 +60,17 @@ replace its assumed numbers with measured ones.
 - Results come from inference-perf **v0.7.1**, in the layout already used under
   `llm-d-benchmark-reports/<setup>/<arm>/<day>/<workload>/<run-id>/`: `config.yaml` (JSON
   content) and `stage_N_lifecycle_metrics.json` per stage.
-- `llm-d-benchmark-reports/build_report_data.py` already flattens those into `stages.json`:
-  per-stage p90 TTFT and TPOT, input and output tokens/s, and prompt and cached tokens. The pricing
-  tool reads that file and does not parse runs a second way. That folder is untracked in git today
-  (see "Left to the builder").
+- `llm-d-benchmark-reports/build_report_data.py` already flattens runs into `stages.json`: per-stage
+  p90 TTFT and TPOT, input and output tokens/s, and prompt and cached tokens. The `llmd-runs` module
+  takes that parsing logic over, so the service and the report read runs the same way. That folder is
+  untracked in git today (see "Left to the builder").
 - Count requests from `request_lifecycle`, not Prometheus counters, which read 2× high on the vLLM
   v0.34 Rust frontend (as in the test plan).
-- `python3` standard library only, like `build_report_data.py`: no PyYAML, pandas or numpy. Read
-  `pricing.yaml` through `yq -o=json` (yq v4 is already a pipeline prerequisite). The fit is small
-  enough for a hand-written least-squares solve.
+- Python 3.12+, managed as a uv workspace. Runtime dependencies are FastAPI, uvicorn and
+  python-multipart only. Storage is SQLite through the standard-library `sqlite3` module, with no
+  ORM. No pandas or numpy: the fit is small enough for a hand-written least-squares solve.
+- SQLite means one writer: the service runs as a single replica with its database file on a
+  persistent volume.
 - The deployment being priced is `pipeline/profiles/gemma-4-31b-tiered-g4-384-gke.yaml`: 1 ×
   g4-standard-384, 8 × RTX PRO 6000, TP=1 × 8 replicas, tiered CPU KV + EPP. The tiered CPU KV
   uses host RAM on the same VM, so the machine CUD covers it.
@@ -74,13 +80,23 @@ replace its assumed numbers with measured ones.
 
 ## Approaches considered
 
+First round (how to compute prices):
+
 | | Approach | Trade-off | Verdict |
 |---|---|---|---|
-| A | Script in this repo: `pricing.yaml` + `stages.json` → rate card (JSON, Markdown) | Edit YAML and re-run to change an input; fully reproducible and traceable | **Chosen** |
-| B | Spreadsheet with benchmark numbers pasted in | Finance can edit directly; drifts from the runs, no provenance, manual work every run | Rejected |
-| C | Interactive calculator page | Good for what-if conversations; still needs A's data, so it is not a source of truth | Exists as the sample; may later read A's JSON |
+| A | Code in this repo: inputs + benchmark results → rate card | Reproducible and traceable | **Chosen**, then run as a service (below) |
+| B | Spreadsheet with benchmark numbers pasted in | Finance can edit directly; drifts from the runs, no provenance | Rejected |
+| C | Interactive calculator page only | Good for what-if; not a source of truth | Kept as the service's calculator page |
 
-A was chosen because the price has to follow the benchmarks automatically and be auditable.
+Second round (the owner asked for A to run as a service with a SQLite store):
+
+| | Approach | Trade-off | Verdict |
+|---|---|---|---|
+| 1 | FastAPI service + SQLite | Uploads, versioned rate cards and a billing API come almost free; adds three dependencies and a container | **Chosen by the owner** |
+| 2 | Standard-library `http.server` + SQLite | No dependencies; hand-written routing, multipart parsing (`cgi` is gone in 3.13) and validation | Rejected |
+| 3 | CLI writes SQLite, publishes rate-card JSON to a GCS bucket | Least code; no page for the platform team, billing reads files not an API | Rejected |
+
+The owner also asked for the repo to become multi-module (see "Repository layout").
 
 ## The pricing model (decided)
 
@@ -190,46 +206,91 @@ tool does not produce prompt-length price bands in this version (my call). If th
 agentic-replay and gp-heavy-tail should land within 90–110%. A workload outside that range, after
 the fit, is a finding to report, not a reason to re-tune by hand.
 
-## Inputs and outputs
+## Repository layout
 
-`pricing/pricing.yaml`, one entry per model on sale:
+A uv workspace at the repo root. The shell and YAML parts stay where they are, because the pipeline
+scripts and docs use their paths.
 
-```yaml
-fx_inr_per_usd: 88          # assumption, printed on every rate card
-models:
-  gemma-4-31b:
-    profile: pipeline/profiles/gemma-4-31b-tiered-g4-384-gke.yaml
-    stages: llm-d-benchmark-reports/out/stages.json
-    setup: tiered
-    cud_unit: g4-standard-48     # shape the CUD quote is for
-    cud_inr_per_unit_year: 333000
-    units: 8                     # g4-standard-384 = 8 × g4-standard-48 (owner-confirmed)
-    overhead_pct: 15
-    utilization_pct: 50
-    mix: {gp-multiturn: 60, gp-chat: 20, agentic-replay: 20}
-    weights: {output: 4, cached: 0.1}   # or "fit: <path to fit result>"
-    tiers: [interactive, standard, agent, batch]
+```
+pyproject.toml                 # uv workspace root: members = ["packages/*"]
+uv.lock
+packages/
+  llmd-runs/                   # parse inference-perf v0.7.1 run folders and .tar.gz uploads
+    src/llmd_runs/             #   into run + stage records (logic from build_report_data.py)
+  llmd-pricing/                # pure pricing math, no I/O: cost/hr, knee per tier, mix, rate card,
+    src/llmd_pricing/          #   rounding, recovery, w/c fit
+  pricing-service/             # FastAPI app, SQLite store, auth, calculator page
+    src/pricing_service/
+deploy/pricing-service/        # Dockerfile, Kubernetes manifests
+pipeline/  benchmarks/  docs/  # unchanged
 ```
 
-`pricing/price.py <pricing.yaml>` writes, per model:
+Each package has its own `pyproject.toml` and `tests/`. `pricing-service` depends on the other two.
+`llmd-pricing` depends on nothing, so a billing system or notebook can import the same math.
+Switching `build_report_data.py` over to `llmd-runs` is out of scope for v1 (my call).
 
-- `pricing/out/<model>.json`: every price per tier, plus all inputs, run IDs, knees, intermediate
-  numbers and recovery per workload.
-- `pricing/out/<model>.md`: the rate card table, then the same working as the sample's "How the price
-  is built" steps, then the recovery table and the assumptions list.
+## The service
 
-`pricing/fit.py` reads the shape-grid and prefix-hit `stages.json` and writes the fitted `α, β, γ`,
-`w`, `c` with their residuals. `pricing.yaml` points at that result.
+**Users.** The platform team uploads runs, computes and publishes rate cards. Billing and chargeback
+systems read published rate cards later. No other team uses it in v1.
+
+**Storage (SQLite, one file on the volume).**
+
+- `runs`: one row per uploaded run. Setup, arm, day, workload, run ID, inference-perf version, the
+  run's `config.yaml` as JSON, SHA-256 of its files (unique, so a re-upload is a no-op), uploader,
+  upload time, and an `excluded` flag with a reason. The flag replaces the hand-kept `ABORTED` set.
+- `stages`: one row per stage of a run, with the `stages.json` fields plus completed requests/s.
+- `weight_fits`: each fit of `w` and `c`: `α, β, γ`, `w`, `c`, residuals, the run IDs used, time.
+- `rate_cards`: each published card. Model, version (1, 2, 3 … per model), every input, the full
+  result (the JSON the design describes: prices per tier, unrounded and published, knees, run IDs,
+  intermediate numbers, recovery), publisher, time. Rows are insert-only: the service has no update or
+  delete for them.
+
+Uploaded raw files are not kept after parsing (my call): the database holds every number the price
+uses, and the original runs stay in GCS where the pipeline wrote them.
+
+**API (`/v1`).**
+
+| Method and path | Who | Does |
+|---|---|---|
+| `POST /runs` | platform | Upload a `.tar.gz` of run folders, or a `stages.json`. Returns the runs added and skipped. |
+| `GET /runs`, `GET /runs/{id}` | platform | List runs and stages; filter by setup, workload, day. |
+| `PATCH /runs/{id}` | platform | Set or clear `excluded` with a reason. |
+| `POST /fits` | platform | Fit `w`, `c` over chosen shape-grid and prefix-hit runs; store the result. |
+| `POST /quotes` | platform | Compute a rate card from inputs and chosen runs. Nothing is stored. |
+| `POST /rate-cards` | platform | Same inputs; compute and store as the next version for that model. |
+| `GET /rate-cards/{model}/current` | anyone in cluster | Latest published version. |
+| `GET /rate-cards/{model}/{version}`, `GET /rate-cards` | anyone in cluster | A given version; the list. |
+
+The inputs of a quote or rate card are the fields the old `pricing.yaml` had: model, profile, setup,
+`cud_unit`, `cud_inr_per_unit_year` (333000), `units` (8), `overhead_pct`, `utilization_pct`, mix,
+weights (fixed values or a fit ID), tiers, `fx_inr_per_usd`, plus the run IDs. A published card
+stores them all, so it can be recomputed and checked.
+
+**Calculator page.** `GET /` serves the redesigned calculator, reading runs from the API instead of
+a local upload, with a "Publish" button that calls `POST /rate-cards`. It also renders any published
+card as the Markdown-style table and working steps.
+
+**Auth.** Platform endpoints need a bearer token read from a Kubernetes Secret. Read endpoints are
+open, and the Service is ClusterIP, so only callers inside the cluster reach it (my call).
+
+**Deploy.** One container, one replica, `Recreate` strategy, a ReadWriteOnce PersistentVolumeClaim
+for the database, in the same GKE cluster as llm-d. SQLite runs in WAL mode.
 
 ## Tests
 
-- **Formula:** with the sample's inputs and the 10–11 Dec tiered `stages.json`, `price.py` reproduces
+- **Formula:** with the sample's inputs and the 10–11 Dec tiered runs, `llmd-pricing` reproduces
   unrounded prices matching the sample (₹350 per hour, ₹3.12 input, ₹12.47 output, ₹0.312
   cached, ₹2.06 blended, Standard tier), published prices equal to those rounded up to the paisa, and
   recovery of 105 / 85 / 116 / 49%.
 - **Fit:** synthetic cells generated from known `α, β, γ` come back within 1%.
 - **Edges:** a tier with no passing stage for a workload in the mix fails clearly. Zero shares and
   shares that don't add up to 100 are normalised, and the output says so.
+- **Runs:** parsing the real 10–11 Dec tiered folders gives the same rows as `build_report_data.py`.
+  A re-upload adds nothing.
+- **Service:** upload → quote → publish → `current` round trip on a temp database gives the formula
+  test's prices. A second publish makes version 2 and leaves version 1 unchanged. Platform endpoints
+  without the token return 401.
 
 ## Left to the builder
 
@@ -238,10 +299,12 @@ models:
   `fixed` distribution). With `ignore_eos: true` the output length is exact either way.
 - Stage plans for each shape cell. Use a sweep first, then fixed stages, as in phase 1 of
   `gp-test-plan.md`.
-- Where `stages.json` comes from for the new runs. `build_report_data.py` only globs `*/t1-e/*`
-  and skips aborted runs by hand; extend it, or pass it a different root.
+- How `llmd-runs` finds setup, arm, day and workload in an upload: from the folder path, as
+  `build_report_data.py` does, or from `config.yaml`.
 - Whether `llm-d-benchmark-reports/` (scripts and results) is committed, or only the scripts.
-- The Markdown layout of the rate card.
+- The layout of the rate-card view on the calculator page.
+- Database backup: a volume snapshot schedule, or a periodic `sqlite3` backup copied to GCS.
+- Schema migrations: a numbered SQL file list applied at start-up is enough for v1.
 
 ## Commitments and rounding (decided by the owner)
 
