@@ -1,0 +1,34 @@
+## Arm E: router values for profiles/qwen3.6-35b-a3b-g4-384-gke.yaml.
+## The optimized-baseline plugin graph (prefix-cache-affinity-filter + token-load-scorer), same tuning as
+## combos/gemma-4-31b-g4-384/router-e-tuned.values.yaml, for 8 x Qwen3.6-35B-A3B (TP=1) replicas.
+## Layer AFTER guides/optimized-baseline/router/optimized-baseline.values.yaml (this replaces its plugins file).
+router:
+  epp:
+    pluginsCustomConfig:
+      optimized-baseline-plugins.yaml: |
+        apiVersion: llm-d.ai/v1
+        kind: EndpointPickerConfig
+        plugins:
+        # Block size and index capacity auto-tuned from the vLLM pods' metrics (autoTune, default).
+        - type: approx-prefix-cache-producer
+        # Real-time in-flight requests and uncached prompt tokens per pod (no metrics scrape lag).
+        - type: inflight-load-producer
+        - type: prefix-cache-affinity-filter
+          parameters:
+            # NOT CALIBRATED for Qwen3.6-35B-A3B: 8023 is Gemma 4 31B's value on the same GPU, kept as a
+            # placeholder. Run calibrate.sh after the first deploy and set the result (docs/fine-tuning.md).
+            peakPrefillThroughput: 8023
+            maxTTFTPenaltyMs: 1000
+        - type: token-load-scorer
+          parameters:
+            queueThresholdTokens: 16384
+        - type: active-request-scorer
+        schedulingProfiles:
+        - name: default
+          plugins:
+          - pluginRef: prefix-cache-affinity-filter   # no weighted prefix scorer after it (see its docs)
+          - pluginRef: token-load-scorer
+            weight: 1
+          - pluginRef: active-request-scorer
+            weight: 1
+          # max-score-picker is auto-injected
