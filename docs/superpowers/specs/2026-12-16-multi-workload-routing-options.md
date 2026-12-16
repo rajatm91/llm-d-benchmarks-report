@@ -28,12 +28,27 @@ document has been applied to a cluster.
 - The gateway does the dispatch. An EPP can be bound to only one
   `InferencePool`.
 
-Fits when: workloads have dedicated GPUs and should scale, score and report
-metrics independently. This matches the intent of `InferencePool` (pods that
-share compute and server config).
+Pros:
 
-Costs: routing rules live on the gateway; two EPPs to run; priority cannot
-cross pools, so one workload can never preempt the other.
+- Matches the intent of `InferencePool`: pods that share compute and server
+  config.
+- Each workload has its own saturation signal, scorers, autoscaling and
+  metrics.
+- Full isolation: overload in one workload cannot queue or slow the other.
+- Each EPP keeps the default `single-profile-handler`; no profile-selection
+  plugin to configure.
+- The gateway can derive the routing header from caller identity, so clients
+  need not be trusted to choose their own workload.
+
+Cons:
+
+- Routing rules live on the gateway, which this project wants to avoid.
+- Two EPPs and two pools to deploy, configure and monitor.
+- Priority cannot cross pools, so one workload can never preempt the other.
+- Idle capacity in one pool cannot absorb a burst in the other.
+
+Fits when: workloads have dedicated GPUs and should scale and be observed
+independently.
 
 ## Option B: split in the EPP (one pool, one EPP, header-selected profiles)
 
@@ -45,10 +60,30 @@ cross pools, so one workload can never preempt the other.
   starts with a `label-selector-filter` for its pods, followed by its own
   scorers. `header-profile-handler` picks the profile from a request header.
 
-Fits when: no controls are wanted on the gateway, or one EPP is preferred.
+Pros:
 
-Costs: callers choose their own profile (see Risks); saturation is measured
-pool-wide (see Option C).
+- No controls on the gateway: one `HTTPRoute`, one `backendRef`.
+- One EPP and one pool to run.
+- Each profile still has its own scorers and weights.
+- Adding a workload is a config change: a pod label, a filter and a profile.
+- Existing plugins work with custom profile names (see Plugin compatibility).
+
+Cons:
+
+- Callers choose their own profile; nothing verifies the header (see Risks).
+- An unknown header value returns 429 instead of 400, which reads as overload
+  to the client.
+- `defaultProfile` must be set; the built-in default `decode` does not exist
+  in this layout.
+- One pool holds pods with different serving configs, which is outside the
+  stated intent of `InferencePool`.
+- Autoscaling and metrics are per pool, so per-workload views need label-based
+  breakdowns.
+- No queueing or priority between workloads without flow control (Option C).
+- The EPP is a single point of failure for both workloads.
+
+Fits when: no controls are wanted on the gateway, callers are trusted, and
+workloads do not need to preempt each other.
 
 ### Verified plugin parameters
 
@@ -172,9 +207,36 @@ returns all candidates when every one is over its limit.
 `concurrency-detector` supports `endpointOverrides` matched on pod labels, so
 voice and standard pods can have different `maxConcurrency`.
 
-Priority queueing pays off mainly when workloads share GPUs. With dedicated
-pods per workload it adds per-tenant fairness and 429 shedding, but little
-cross-workload benefit.
+### Pros and cons
+
+Pros:
+
+- Everything in Option B, with the gateway still plain.
+- Requests queue under saturation instead of piling onto model servers.
+- Strict priority between bands: higher-priority requests dispatch first.
+- Per-tenant fairness within a band, keyed on the fairness ID.
+- Bounded queues with 429 shedding and a request TTL.
+- `endpointOverrides` gives each workload's pods their own capacity limit.
+
+Cons:
+
+- Everything in Option B.
+- Saturation is pool-wide, so one workload's load distorts the signal for the
+  other (above).
+- Three caller-set headers instead of one; a caller can claim the
+  high-priority objective.
+- More to tune: band limits, detector thresholds, fairness and ordering
+  policies.
+- `flowControl` is a feature gate, listed in the API reference as
+  experimental.
+- `concurrency-detector` does not observe engine telemetry such as KV cache
+  pressure; `utilization-detector` reacts only after scraped metrics show
+  load.
+- Queues are in memory in the EPP.
+
+Fits when: workloads share GPUs and one must be served ahead of the other.
+With dedicated pods per workload it adds per-tenant fairness and 429
+shedding, but little cross-workload benefit.
 
 ## Plugin compatibility with Options B and C
 
