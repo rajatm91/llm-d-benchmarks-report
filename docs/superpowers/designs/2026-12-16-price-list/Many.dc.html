@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Price list, many models</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=Space+Grotesk:wght@500;700&amp;family=JetBrains+Mono:wght@500;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#F6F4EF}
+.mono{font-family:'JetBrains Mono',monospace;font-variant-numeric:tabular-nums}
+.signin{color:#F6F4EF;text-decoration:none;font-size:14px;font-weight:600;padding:10px 16px;border:1px solid #3A3F47;border-radius:999px}
+.signin:hover{border-color:#FF6A2B;color:#FF6A2B}
+.grid{background-image:linear-gradient(#22262C 1px,transparent 1px),linear-gradient(90deg,#22262C 1px,transparent 1px);background-size:32px 32px}
+.price{display:flex;flex-direction:column;gap:6px;padding:20px 24px;border-left:1px solid #E4E0D6}
+.price:first-of-type{border-left:0}
+.lbl{font-size:12px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:#6B6558}
+.row{display:grid;grid-template-columns:2.2fr 1.3fr 1fr 1fr 1fr;align-items:center;gap:16px;padding:20px 24px;border-top:1px solid #EFEBE2}.row.head{border-top:0;padding:14px 24px;background:#FAF8F4}.row:not(.head):hover{background:#FBF9F5}.num{text-align:right;font-size:20px;font-weight:700}
+.tag{font-size:12px;font-weight:600;padding:4px 10px;border-radius:999px;background:#EFEBE2;color:#4A463D}
+</style>
+</helmet>
+<div style="font-family: Inter, sans-serif; color: #14161A; background: #F6F4EF; min-height: 100%">
+
+<section class="grid" style="background-color: #14161A; color: #F6F4EF">
+<div style="max-width: 1040px; margin: 0 auto; padding: 20px 24px 0; display: flex; align-items: center; justify-content: space-between">
+<span style="display: flex; align-items: center; gap: 10px; font: 700 18px 'Space Grotesk', sans-serif"><span style="width: 14px; height: 14px; background: #FF6A2B; border-radius: 3px; display: inline-block"></span>Token Factory</span>
+<a class="signin" href="https://claude.ai/artifact/Qi6221xwdgKoEPmQBTyWAT">Platform team sign-in</a>
+</div>
+<div style="max-width: 1040px; margin: 0 auto; padding: 72px 24px 96px; display: flex; align-items: flex-end; justify-content: space-between; gap: 48px; flex-wrap: wrap">
+<div style="max-width: 560px">
+<p class="mono" style="margin: 0 0 16px; color: #FF6A2B; font-size: 13px; letter-spacing: .1em">PRICING · ₹ PER 1M TOKENS</p>
+<h1 style="margin: 0; font: 700 56px/1.02 'Space Grotesk', sans-serif; letter-spacing: -0.02em">Pay for tokens.<br>Not for GPUs.</h1>
+<p style="margin: 20px 0 0; color: #B9B4A8; font-size: 17px; line-height: 1.55">One price per model, served on our own GPUs. Hardware, overhead and idle capacity are already in the price.</p>
+</div>
+<div style="text-align: right">
+<p class="lbl" style="margin: 0 0 8px; color: #8E887B">5 models · from</p>
+<p class="mono" style="margin: 0; font-size: 64px; font-weight: 700; line-height: 1; letter-spacing: -0.03em">₹0.60</p>
+<p style="margin: 10px 0 0; color: #B9B4A8; font-size: 14px">per 1M input tokens</p>
+</div>
+</div>
+</section>
+
+<main style="max-width: 1040px; margin: -48px auto 0; padding: 0 24px 72px; display: flex; flex-direction: column; gap: 40px">
+
+<article style="background: #FFFFFF; border: 1px solid #E4E0D6; border-radius: 16px; box-shadow: 0 12px 32px rgba(20,22,26,.08); overflow: hidden">
+<div class="row head"><span class="lbl">Model</span><span class="lbl">Context</span><span class="lbl" style="text-align:right">Input</span><span class="lbl" style="text-align:right">Cached input</span><span class="lbl" style="text-align:right">Output</span></div>
+<div class="row">
+<div style="display:flex;flex-direction:column;gap:6px;min-width:0"><span style="font:700 17px 'Space Grotesk',sans-serif">Gemma 4 31B-it</span><span class="mono" style="font-size:12px;color:#6B6558">gemma-4-31b-it</span></div>
+<div style="display:flex;gap:6px;flex-wrap:wrap"><span class="tag">32k</span><span class="tag" style="background:#E3F4E8;color:#1F6B3A">Available</span></div>
+<span class="mono num">₹3.12</span><span class="mono num">₹0.32</span><span class="mono num">₹12.47</span>
+</div>
+<div class="row">
+<div style="display:flex;flex-direction:column;gap:6px;min-width:0"><span style="font:700 17px 'Space Grotesk',sans-serif">Llama 3.3 70B Instruct</span><span class="mono" style="font-size:12px;color:#6B6558">llama-3.3-70b-instruct</span></div>
+<div style="display:flex;gap:6px;flex-wrap:wrap"><span class="tag">128k</span><span class="tag" style="background:#FFE9DE;color:#9A3A0E">Example</span></div>
+<span class="mono num">₹6.40</span><span class="mono num">₹0.64</span><span class="mono num">₹25.60</span>
+</div>
+<div class="row">
+<div style="display:flex;flex-direction:column;gap:6px;min-width:0"><span style="font:700 17px 'Space Grotesk',sans-serif">Qwen3 32B</span><span class="mono" style="font-size:12px;color:#6B6558">qwen3-32b</span></div>
+<div style="display:flex;gap:6px;flex-wrap:wrap"><span class="tag">128k</span><span class="tag" style="background:#FFE9DE;color:#9A3A0E">Example</span></div>
+<span class="mono num">₹3.40</span><span class="mono num">₹0.34</span><span class="mono num">₹13.60</span>
+</div>
+<div class="row">
+<div style="display:flex;flex-direction:column;gap:6px;min-width:0"><span style="font:700 17px 'Space Grotesk',sans-serif">Mistral Small 3.2 24B</span><span class="mono" style="font-size:12px;color:#6B6558">mistral-small-3.2-24b</span></div>
+<div style="display:flex;gap:6px;flex-wrap:wrap"><span class="tag">128k</span><span class="tag" style="background:#FFE9DE;color:#9A3A0E">Example</span></div>
+<span class="mono num">₹2.10</span><span class="mono num">₹0.21</span><span class="mono num">₹8.40</span>
+</div>
+<div class="row">
+<div style="display:flex;flex-direction:column;gap:6px;min-width:0"><span style="font:700 17px 'Space Grotesk',sans-serif">Gemma 3 4B-it</span><span class="mono" style="font-size:12px;color:#6B6558">gemma-3-4b-it</span></div>
+<div style="display:flex;gap:6px;flex-wrap:wrap"><span class="tag">32k</span><span class="tag" style="background:#FFE9DE;color:#9A3A0E">Example</span></div>
+<span class="mono num">₹0.60</span><span class="mono num">₹0.06</span><span class="mono num">₹2.40</span>
+</div>
+</article>
+
+<div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px">
+<div style="border-top: 2px solid #14161A; padding-top: 14px"><p class="mono" style="margin: 0 0 6px; font-size: 12px; color: #FF6A2B">01</p><p style="margin: 0; font-size: 14px; line-height: 1.55; color: #4A463D"><strong style="color: #14161A">Cached input</strong> is prompt tokens served from the prefix cache.</p></div>
+<div style="border-top: 2px solid #14161A; padding-top: 14px"><p class="mono" style="margin: 0 0 6px; font-size: 12px; color: #FF6A2B">02</p><p style="margin: 0; font-size: 14px; line-height: 1.55; color: #4A463D"><strong style="color: #14161A">Commitments</strong> are a minimum monthly charge. Usage above it is billed at these prices.</p></div>
+<div style="border-top: 2px solid #14161A; padding-top: 14px"><p class="mono" style="margin: 0 0 6px; font-size: 12px; color: #FF6A2B">03</p><p style="margin: 0; font-size: 14px; line-height: 1.55; color: #4A463D"><strong style="color: #14161A">New models</strong> are listed once they are benchmarked and approved.</p></div>
+</div>
+
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1000}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>
