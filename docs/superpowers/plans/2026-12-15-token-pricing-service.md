@@ -382,15 +382,16 @@ One static page in vanilla JS, laid out like the canvas (https://claude.ai/artif
 - upload (`.tar.gz` or `stages.json`) showing added / skipped / conflicts;
 - a runs table filtered by setup, with an exclude toggle and reason;
 - inputs prefilled with the Global Constraints defaults, the tier picker, and run selection (default: latest run per workload for the chosen setup);
-- "Preview" → `POST /v1/quotes` and "Publish" → `POST /v1/rate-cards`, with the version shown after publishing;
+- a "Recalculate" button → `POST /v1/quotes`. Changing an input does not recompute and never reloads the page. Instead, the shown result is marked stale ("Inputs changed. Recalculate to update.") and Publish is disabled until Recalculate has run on the current inputs;
+- "Publish" → `POST /v1/rate-cards`, sending the same inputs as the last Recalculate, with the version shown after publishing;
 - a list of published cards per model, each opening its stored result.
 
 Recovery outside 90–110% is shown in a warning colour. All labels say "g4-standard-48 units" and "CUD per g4-standard-48".
 
-- [ ] **Step 1: Write the failing test** — `test_index_served`: `GET /` is 200, `text/html`, and the body contains `Publish` and `g4-standard-48`.
+- [ ] **Step 1: Write the failing test** — `test_index_served`: `GET /` is 200, `text/html`, and the body contains `Recalculate`, `Publish` and `g4-standard-48`.
 - [ ] **Step 2: Run; expect FAIL**
 - [ ] **Step 3: Implement the page and the route**
-- [ ] **Step 4: Run; expect PASS**, then a manual check: `cd pricing && PRICING_DB=/tmp/p.db PRICING_WRITE_TOKEN=dev uv run uvicorn --factory llmd_pricing.api:app_from_env --port 8080`, open http://localhost:8080, upload `tests/fixtures/tiered-20261210.json`, and Preview shows ₹3.12 / ₹12.47 / ₹0.32 / ₹2.06 at Standard.
+- [ ] **Step 4: Run; expect PASS**, then a manual check: `cd pricing && PRICING_DB=/tmp/p.db PRICING_WRITE_TOKEN=dev uv run uvicorn --factory llmd_pricing.api:app_from_env --port 8080`, open http://localhost:8080, upload `tests/fixtures/tiered-20261210.json`, and Recalculate shows ₹3.12 / ₹12.47 / ₹0.32 / ₹2.06 at Standard. Change utilization to 60: the result shows as stale and Publish is disabled. Click Recalculate: the prices drop and Publish is enabled again.
 - [ ] **Step 5: Commit** — `git commit -m "pricing: calculator page backed by the API"`
 
 ---
