@@ -2,7 +2,7 @@
 
 Date: 2026-12-16
 Status: options, no decision yet
-Gateway: agentgateway
+Gateway: agentgateway v1.8.0
 
 ## Problem
 
@@ -41,14 +41,18 @@ The project prefers no controls on the gateway.
 - llm-d's three-EPP guide dispatches on a header with one `HTTPRoute` whose
   rules point at different `InferencePool`s [L4], and lists `agentgateway` as
   a provider option for that variant [L5].
-- agentgateway traffic policies have a `PreRouting` phase that "runs before
-  route selection", requires a `Gateway` or `ListenerSet` target, and allows
-  `transformation` and `jwtAuthentication` among others [A6]. A
+- agentgateway traffic policies have a `PreRouting` phase, "typically used
+  only when a policy needs to influence the routing decision". It can only
+  target a `Gateway` or `ListenerSet` and allows `transformation` and
+  `jwtAuthentication` among others [A6]. A
   transformation can set request headers from CEL expressions [A7], and CEL
   exposes verified JWT claims as `jwt` [A8].
-- Version mismatch in llm-d docs: the tested-versions table for the `v0.10.0`
-  release lists AgentGateway `v1.4.x` [L6], while the agentgateway guide pins
-  `AGENTGATEWAY_VERSION=v1.1.0` [L1]. **Not verified** which is current.
+- This project runs agentgateway `v1.8.0`. All agentgateway evidence [A1-A9]
+  was read at that tag.
+- llm-d's tested-versions table for its `v0.10.0` release lists AgentGateway
+  `v1.4.x` [L6], and its agentgateway guide pins
+  `AGENTGATEWAY_VERSION=v1.1.0` [L1]. **Not verified**: that llm-d has been
+  tested against agentgateway `v1.8.0`.
 - An agentgateway design proposal (status: proposed) states that a route
   pointing directly at an `InferencePool` "continues to bypass AI policy
   behavior" [A9]. agentgateway AI policies are therefore not assumed
@@ -328,7 +332,7 @@ Cons:
 
 ## Open items
 
-- Which agentgateway version to deploy ([L1] vs [L6]).
+- llm-d has no documented test against agentgateway `v1.8.0` ([L1], [L6]).
 - Behaviour on the llm-d release to be deployed; sources were read on `main`.
   The files for `header-profile-handler` and `label-selector-filter` exist in
   `llm-d-router` tags `v0.11.0` through `v1.1.0`; their parameters were not
@@ -345,7 +349,7 @@ Sources were read on 2026-12-16 at these commits:
 | --- | --- | --- |
 | L | `llm-d/llm-d` | `f50a8202f27f` |
 | R | `llm-d/llm-d-router` | `3aa8d0935f39` |
-| A | `agentgateway/agentgateway` | `599414506056` |
+| A | `agentgateway/agentgateway` | tag `v1.8.0`, `131238ca6035` |
 | G | `kubernetes-sigs/gateway-api-inference-extension` | `main`, HEAD `89409d7b9dbe` when fetched |
 
 | Tag | File and lines |
@@ -373,13 +377,13 @@ Sources were read on 2026-12-16 at these commits:
 | R5 | `pkg/epp/framework/plugins/flowcontrol/saturationdetector/utilization/README.md:8, 19, 23, 71, 98-99` |
 | R6 | `pkg/epp/framework/plugins/scheduling/profilehandler/headerprofile/header_profile_handler.go:270`; readers: `scorer/nohitlru/no_hit_lru.go:350`, `scheduling/util/sessionaffinity/session_id.go:434`, `requesthandling/dataproducer/approximateprefix/plugin.go:671`, `requesthandling/dataproducer/predictedlatency/requestcontrol_hooks.go:54`, `requesthandling/headerstamp/plugin.go:159`, `requesthandling/responsereceived/topologystamp/stamp.go:123`, `requesthandling/selectivekv/plugin.go:404` |
 | R7 | `docs/review_playbook.md:164-168` |
-| A1 | `controller/install/helm/agentgateway/values.yaml:228-231`; `controller/install/helm/agentgateway/templates/deployment.yaml:186-189` |
+| A1 | `controller/install/helm/agentgateway/values.yaml:228-231`; `controller/install/helm/agentgateway/templates/deployment.yaml:178-180` |
 | A2 | `controller/pkg/agentgateway/plugins/inference_plugin.go:70-119` |
-| A3 | `crates/agentgateway/src/http/ext_proc.rs:189-222, 236-270` |
-| A4 | `crates/agentgateway/src/http/ext_proc/processing.rs:80-83, 128-134` (default `request_header_mode` is `Send`); `crates/agentgateway/src/http/ext_proc.rs:212-218` (inference routing uses the defaults), `1003, 1021-1026` |
+| A3 | `crates/agentgateway/src/http/ext_proc.rs:188-221, 240-262` |
+| A4 | `crates/agentgateway/src/http/ext_proc/processing.rs:80-83, 128-133` (default `request_header_mode` is `Send`); `crates/agentgateway/src/http/ext_proc.rs:200-219` (inference routing uses the defaults), `999, 1017-1022` |
 | A5 | `controller/pkg/agentgateway/translator/agw.go:123-147` |
-| A6 | `controller/api/v1alpha1/agentgateway/agentgateway_policy_types.go:70, 1002-1008` |
-| A7 | `controller/api/v1alpha1/agentgateway/agentgateway_policy_types.go:3036-3044, 3107-3112` |
+| A6 | `controller/api/v1alpha1/agentgateway/agentgateway_policy_types.go:70, 1049-1054` |
+| A7 | `controller/api/v1alpha1/agentgateway/agentgateway_policy_types.go:2961-2969, 3032-3037` |
 | A8 | `schema/cel.md:48-50` |
 | A9 | `design/288-inferencepool-ai-policies.md:6, 14, 315` |
 | G1 | `site-src/api-types/inferencepool.md:9-11` |
