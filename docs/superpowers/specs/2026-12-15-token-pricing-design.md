@@ -16,10 +16,12 @@ can be traced to a run, a configuration file and a formula.
 A throwaway sample calculator already shows the formula working on the 10–11 Dec tiered runs:
 - page: https://claude.ai/artifact/S5zDP1XnWtiYd2Q6TBHvDP
 - canvas with run upload: https://claude.ai/artifact/M8WhJMj6JToQmKSK1ibWLw
+- portal prototype (current defaults, editable tier limits): https://claude.ai/artifact/Qi6221xwdgKoEPmQBTyWAT
 
-With the g4-standard-384 priced as 8 × g4-standard-48 at a ₹3,33,000 1-yr CUD each, 15% overhead, 50% utilization and a 60/20/20
-multiturn/chat/agentic mix, it gives ₹3.12 per 1M input, ₹12.47 per 1M output and ₹2.06 per 1M
-blended. This design turns that calculator into an internal pricing service, and adds the benchmarks that
+With the g4-standard-384 priced as 8 × g4-standard-48 at a ₹3,33,000 1-yr CUD each, 15% overhead, 50% utilization, the
+Standard tier at 3 s / 500 ms and a 50/20/15/15 multiturn/agentic/chat/heavy-tail mix (see "Average
+over the traffic mix"), the same formula gives ₹2.93 per 1M input, ₹11.70 per 1M output and ₹2.15 per 1M
+blended. (The first two pages above still show the earlier 1 s / 100 ms tier and 60/20/20 mix: ₹3.12, ₹12.47, ₹2.06.) This design turns that calculator into an internal pricing service, and adds the benchmarks that
 replace its assumed numbers with measured ones.
 
 ## Goals
@@ -49,7 +51,7 @@ replace its assumed numbers with measured ones.
 
 ## Anti-goals (failure even if it works)
 
-- A price no one can trace to runs. If a team asks "why ₹2.06?", the output must answer.
+- A price no one can trace to runs. If a team asks "why ₹2.15?", the output must answer.
 - Pricing from peak throughput (past the knee). It undercharges, and the SLO is broken at that load.
 - Per-team or per-workload prices. Teams get one rate card per model and tier; cross-subsidy between
   workloads is shown, not priced away.
@@ -119,9 +121,26 @@ that misses on warm-up.
 | Tier | TTFT p90 | TPOT p90 |
 |---|---|---|
 | Interactive | ≤ 0.5 s | ≤ 50 ms |
-| Standard | ≤ 1 s | ≤ 100 ms |
-| Agent | ≤ 2 s | ≤ 100 ms |
+| Standard | ≤ 3 s | ≤ 500 ms |
+| Agent | ≤ 3 s | ≤ 250 ms |
 | Batch | none | none (highest stage) |
+
+**The limits are inputs, not constants.** Each tier's p90 TTFT and p90 TPOT limit is part of a
+quote's inputs (`tiers`), editable on the calculator page next to the tier's on/off switch. A blank
+limit means no limit on that metric. Changing a limit re-picks the knee of every workload from the
+stored stages and reprices the tier; a published card stores the limits it was priced at. The table
+above is only the default.
+
+The Standard and Agent limits are the owner's (set 2026-12-16; they were 1 s / 100 ms and
+2 s / 100 ms before). Two effects:
+
+- Standard and Agent share the TTFT limit and differ only in TPOT, which does not bind (below). In
+  the current runs they pick the same knees and so get the same price. Whether Agent stays as a
+  separate tier is the owner's call.
+- In the 10–11 Dec tiered runs the highest p90 TPOT at a knee is 116 ms (gp-heavy-tail at 20 req/s),
+  under both TPOT limits, so only the TTFT limit binds.
+  gp-multiturn passes at its highest stage run (640 users, 1.08 s), so its real 3 s knee is higher
+  and the price is an upper bound until a run goes further.
 
 Throughput at the knee is converted to **input-token equivalents per second**:
 
@@ -133,7 +152,19 @@ equiv/s = uncached input tok/s + c × cached input tok/s + w × output tok/s
 
 ### 3. Average over the traffic mix
 
-Each workload has a share of tokens (default: 60% gp-multiturn, 20% gp-chat, 20% agentic-replay).
+Each workload has a share of tokens. Production traffic is not labelled by workload type, so the
+default mix maps the owner's description of it (2026-12-16) onto the closest measured workload:
+
+| Production traffic | Share | Priced as | Why |
+|---|---|---|---|
+| Chat apps with a fixed system prompt (asknow, cqr) | 50% | gp-multiturn | Fixed shared system prompt, about 84% cached input |
+| Voice bots | 20% | agentic-replay | Stand-in: long cached prompt, short replies. No tiered `voicebot-replay` run yet |
+| Others | 30% | gp-chat 15% + gp-heavy-tail 15% | Assumed uncached (my call) |
+
+The 30% "others" share moves the Standard blended price between about ₹1.21 (all of it cached like
+the chat apps, priced as gp-multiturn) and ₹2.17 (all gp-chat). The owner's shares are taken as shares of tokens (my call);
+if they are shares of requests or apps, voice bots with a 14k prompt take more than 20% of tokens.
+
 The tool averages GPU time per token, not throughput:
 
 ```
@@ -161,8 +192,9 @@ into every token. It is a config input, taken from production traffic (Prometheu
 
 Per workload: `recovery = equiv/s at its knee ÷ mix capacity`. A value of 100% means the rate card
 exactly pays for that workload's GPU time; the mix as a whole is 100% by construction. Anything
-outside 90–110% is flagged in the output. In the sample, agentic-replay recovers only 49%, which
-points at `c`. Measuring `c` and `w` is what the benchmarks below are for.
+outside 90–110% is flagged in the output. In the sample, gp-multiturn recovers 116% and
+gp-heavy-tail 86%, so the cached chat apps subsidise the long uncached prompts. Whether that is
+real depends on `c` and `w`; measuring them is what the benchmarks below are for.
 
 ## Measuring the weights (decided)
 
@@ -190,6 +222,9 @@ rate from `cached_tokens / prompt_tokens`, not the target.
 **Also run:**
 - `gp-shared-prefix` on tiered at the current sizing (128 tenants × 6k system prompts). This measures
   the real cached share when many apps each bring their own system prompt.
+- `voicebot-replay` on tiered. Voice bots are 20% of the mix and are priced from agentic-replay
+  until this run exists. Its config asks for a 500 ms TTFT, which is the Interactive limit, not
+  Standard: the run also shows whether voice bots can be sold at Standard at all.
 - One long-context cell (24k input, 256 output), close to the 32k limit. It shows whether
   long-context requests need their own price band, since KV memory caps concurrency there.
 
@@ -270,7 +305,7 @@ uses, and the original runs stay in GCS where the pipeline wrote them.
 
 The inputs of a quote or rate card are the fields the old `pricing.yaml` had: model, profile, setup,
 `cud_unit`, `cud_inr_per_unit_year` (333000), `units` (8), `overhead_pct`, `utilization_pct`, mix,
-weights (fixed values or a fit ID), tiers, `fx_inr_per_usd`, plus the run IDs. A published card
+weights (fixed values or a fit ID), tiers (each with on/off and its TTFT and TPOT limits), `fx_inr_per_usd`, plus the run IDs. A published card
 stores them all, so it can be recomputed and checked.
 
 **Calculator page.** `GET /` serves the redesigned calculator, reading runs from the API instead of
@@ -286,10 +321,13 @@ for the database, in the same GKE cluster as llm-d. SQLite runs in WAL mode.
 ## Tests
 
 - **Formula:** with the sample's inputs and the 10–11 Dec tiered runs, `model.py` reproduces
-  unrounded prices matching the sample (₹350 per hour, ₹3.12 input, ₹12.47 output, ₹0.312
-  cached, ₹2.06 blended, Standard tier), published prices equal to those rounded up to the paisa, and
-  recovery of 105 / 85 / 116 / 49%.
+  unrounded prices matching the sample (₹350 per hour, ₹2.923 input, ₹11.694 output, ₹0.2923
+  cached, ₹2.150 blended, Standard tier at 3 s / 500 ms, knees at 640 users / 28 req/s / 192 sessions /
+  20 req/s), published prices equal to those rounded up to the paisa (₹2.93, ₹11.70, ₹0.30, ₹2.15), and
+  recovery of 116 / 99 / 99 / 86% for gp-multiturn / gp-chat / agentic-replay / gp-heavy-tail.
 - **Fit:** synthetic cells generated from known `α, β, γ` come back within 1%.
+- **Limits:** changing a tier's TTFT or TPOT limit moves the knees: Standard at 1 s / 100 ms with the
+  60/20/20 mix gives ₹3.116 input and ₹2.056 blended; a blank limit is not applied.
 - **Edges:** a tier with no passing stage for a workload in the mix fails clearly. Zero shares and
   shares that don't add up to 100 are normalised, and the output says so.
 - **Runs:** parsing the real 10–11 Dec tiered folders gives the same rows as `build_report_data.py`.
@@ -318,7 +356,7 @@ for the database, in the same GKE cluster as llm-d. SQLite runs in WAL mode.
   whether it uses it or not. Tokens used beyond it are charged on top. Both the commitment and the
   overage use the published rate card for that model and tier (my call: the owner set no discount for
   committing). The tool prices; it does not track commitments or usage (see Non-goals).
-- **Prices are published to 2 decimal places in ₹**, for example ₹3.12 and ₹0.31. Each price is
+- **Prices are published to 2 decimal places in ₹**, for example ₹2.93 and ₹0.30. Each price is
   rounded **up** to the next paisa, so rounding never takes a price below cost (my call). US$ figures
   are shown for reference at 4 decimal places, because 2 places would round most of them to a few
   cents. The JSON output keeps the unrounded values next to the published ones.
