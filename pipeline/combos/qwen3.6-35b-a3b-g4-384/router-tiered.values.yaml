@@ -1,0 +1,40 @@
+## Router values for profiles/qwen3.6-35b-a3b-tiered-g4-384-gke.yaml: arm E (router-e-tuned.values.yaml) with
+## one prefix index sized for GPU + CPU-tier blocks, so the prefix-cache-affinity-filter counts a CPU-tier
+## hit as "warm" (same pattern as combos/gemma-4-31b-g4-384/router-tiered.values.yaml).
+## Layer AFTER guides/optimized-baseline/router/optimized-baseline.values.yaml.
+router:
+  epp:
+    pluginsCustomConfig:
+      optimized-baseline-plugins.yaml: |
+        apiVersion: llm-d.ai/v1
+        kind: EndpointPickerConfig
+        plugins:
+        # Fixed capacity: autoTune would size from GPU blocks only and forget the CPU tier.
+        # lruCapacityPerServer below is a placeholder: the pipeline recomputes it at render from the
+        # profile's modelserver.kvCache and cpu_bytes_to_use (docs/fine-tuning.md).
+        - type: approx-prefix-cache-producer
+          parameters:
+            autoTune: false
+            blockSizeTokens: 64
+            lruCapacityPerServer: 59600
+        - type: inflight-load-producer
+        - type: prefix-cache-affinity-filter
+          parameters:
+            # NOT CALIBRATED for Qwen3.6-35B-A3B: 8023 is Gemma 4 31B's value on the same GPU, kept as a
+            # placeholder. Run calibrate.sh after the first deploy and set the result (docs/fine-tuning.md).
+            # CPU-tier restores are slower than HBM hits; calibration doesn't see them.
+            peakPrefillThroughput: 8023
+            maxTTFTPenaltyMs: 1000
+        - type: token-load-scorer
+          parameters:
+            queueThresholdTokens: 16384
+        - type: active-request-scorer
+        schedulingProfiles:
+        - name: default
+          plugins:
+          - pluginRef: prefix-cache-affinity-filter   # no weighted prefix scorer after it (see its docs)
+          - pluginRef: token-load-scorer
+            weight: 1
+          - pluginRef: active-request-scorer
+            weight: 1
+          # max-score-picker is auto-injected

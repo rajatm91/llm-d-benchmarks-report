@@ -1,0 +1,54 @@
+# Qwen3.6-35B-A3B on 1 x g4-standard-384 (8 x NVIDIA RTX PRO 6000, 96 GB each), optimized baseline.
+# 8 replicas x TP=1 on the one node: whole model per GPU, one replica per GPU.
+# MoE, 35B total / 3B active (256 experts, 8 routed + 1 shared), hybrid layers: 10 full-attention + 30
+# linear-attention (gated delta network) of 40. Flags from https://recipes.vllm.ai/Qwen/Qwen3.6-35B-A3B
+#   Per pod (base overlay): requests 8 CPU / 96Gi, limits 16 CPU / 128Gi -> x8 = 64 CPU / 768-1024Gi,
+#   inside the node's 384 vCPU / 1,440 GB.
+#   Rollouts: all 8 GPUs are busy, so surge pods stay Pending until old ones stop (default 25% maxUnavailable).
+#   Uses the same 8 GPUs as the gemma-4-31b-*-g4-384-gke profiles: delete that deployment first.
+# Weights: BF16, ~72 GB, served as stored (no online FP8: untested for this architecture; the recipe's FP8
+# path is the separate Qwen/Qwen3.6-35B-A3B-FP8 checkpoint). Leaves ~15 GiB of the GPU for KV at the
+# default --gpu-memory-utilization 0.9.
+model: Qwen/Qwen3.6-35B-A3B
+strategy: g4-384                          # -> name qwen3-6-35b-a3b-g4-384-vllm
+speculativeConfig:                        # built-in MTP head (config mtp_num_hidden_layers: 1), no draft model
+  method: mtp
+  num_speculative_tokens: 3
+llmdRef: 378b42d18dabe0b9c4ced4e6f3670d93b52db08e   # llm-d/llm-d tag v1.0.0
+modelserver:
+  overlay: guides/optimized-baseline/modelserver/gpu/vllm/base
+  image: docker.io/vllm/vllm-openai:v0.34.0
+  tensorParallel: 1                       # whole model on one 96 GB GPU (BF16 ~72 GB)
+  replicas: 8                             # 1 node x 8 GPUs / tensorParallel 1
+  args:
+    - --max-model-len=32768               # longest prompt + reply accepted (the model's native limit is 262,144)
+    - --enable-prefix-caching             # vLLM's default; pinned because the EPP's prefix routing depends on it.
+                                          # The recipe calls prefix caching on the linear-attention layers experimental.
+    - --enable-prompt-tokens-details      # usage.prompt_tokens_details.cached_tokens per request (prefix hits)
+    - --max-num-batched-tokens=8192
+    - --max-num-seqs=64                   # running-batch cap (default 1024): bounds TPOT, and excess load waits
+    - --long-prefill-token-threshold=2048 # one long prompt takes at most 2,048 of the 8,192 budget per step,
+    - --long-prefill-token-threshold-adaptive  # so short prompts behind a 24k one still prefill in one step.
+    - --enable-auto-tool-choice           # tool calling on /v1/chat/completions
+    - --tool-call-parser=qwen3_coder
+    - --reasoning-parser=qwen3            # splits thinking from the answer (thinking is on by default)
+    - --performance-mode=interactivity    # CUDA graph per step size 1-32 tokens (~8 reqs at 3 drafts), then every 8
+    - --limit-mm-per-prompt={"image":0,"video":0}   # text only (the recipe's form): no image or video inputs
+  env:
+    VLLM_USE_RUST_FRONTEND: "1"           # Rust API frontend, as in the recipe's serve command
+router:
+  chartVersion: v1.0.0
+  values:
+    - guides/optimized-baseline/router/optimized-baseline.values.yaml
+    - combos/qwen3.6-35b-a3b-g4-384/router-e-tuned.values.yaml   # arm E graph; peakPrefillThroughput not calibrated yet
+  set:
+    - router.epp.image.tag=v1.0.0
+gateway:
+  provider: gke                           # renders HealthCheckPolicy + GCPBackendPolicy (else every request 503s)
+  name: llm-d-qwen-g4-384-gateway         # its own Gateway (two catch-all "/" routes on one Gateway conflict).
+                                          # Create it once: guide 07's gemma-gateway.yaml with this metadata.name
+  # no namespace: the Gateway lives in the deployment's NAMESPACE (env file), e.g. kserve-poc
+  timeoutSec: 900                         # load balancer backend timeout (chart default 300s) for long generations
+
+weights:
+  gcsUri: gs://models_registry/qwen__qwen3.6-35b-a3b
