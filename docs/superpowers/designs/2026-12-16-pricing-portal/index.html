@@ -1,0 +1,484 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Model token pricing portal</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Space+Grotesk:wght@500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#F4F6FA}
+a{color:#2448E8}a:hover{color:#1A36B8}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip;font-size:14px}
+.t th{font-weight:600;color:#475467;font-size:12px;text-transform:uppercase;letter-spacing:.04em;text-align:left;padding:10px 12px;border-bottom:1px solid #E3E7EF;background:#F9FAFB}
+.t td{padding:12px;border-bottom:1px solid #EEF1F6;vertical-align:top}
+.t tbody tr:last-child td{border-bottom:0}
+input[type=number],input[type=text],textarea,select{font:500 15px Inter,sans-serif;color:#0F172A;border:1px solid #CBD2DE;border-radius:8px;padding:10px 12px;min-height:44px;box-sizing:border-box;width:100%;background:#fff}
+button{font-family:Inter,sans-serif}
+</style>
+</helmet>
+<div style="font-family: Inter, sans-serif; color: #0F172A; min-height: 100vh; background: #F4F6FA">
+
+<header style="background: #0F172A; color: #fff">
+<div style="max-width: 1280px; margin: 0 auto; padding: 14px 24px; display: flex; flex-wrap: wrap; align-items: center; gap: 16px 32px">
+<div style="display: flex; align-items: center; gap: 10px">
+<svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><rect x="1" y="1" width="26" height="26" rx="7" fill="#2448E8"></rect><path d="M8 18h4v-8H8zM14 18h6v-4h-6z" fill="#fff"></path></svg>
+<span style="font: 700 18px 'Space Grotesk', sans-serif">Token Factory</span>
+<span style="font-size: 13px; color: #A9B4CC">Pricing</span>
+</div>
+<nav style="display: flex; gap: 4px; flex: 1 1 auto" aria-label="Pages">
+<button onClick="{{goCalc}}" style="{{tabCalcStyle}}">Calculate price</button>
+<button onClick="{{goList}}" style="{{tabListStyle}}">Price list</button>
+</nav>
+<sc-if value="{{signedIn}}" hint-placeholder-val="{{false}}">
+<div style="display: flex; align-items: center; gap: 12px; font-size: 13px">
+<span style="display: inline-flex; align-items: center; gap: 8px"><span aria-hidden="true" style="width: 30px; height: 30px; border-radius: 999px; background: #2448E8; color: #fff; display: inline-flex; align-items: center; justify-content: center; font-weight: 700">{{user.initial}}</span><span><span style="color: #fff; font-weight: 600">{{user.email}}</span><span style="color: #A9B4CC"> · {{user.roleName}}</span></span></span>
+<button onClick="{{signOut}}" style="font: 600 13px Inter, sans-serif; min-height: 44px; padding: 8px 14px; border-radius: 8px; cursor: pointer; border: 1px solid #475467; background: transparent; color: #fff">Sign out</button>
+</div>
+</sc-if>
+<sc-if value="{{signedOut}}" hint-placeholder-val="{{true}}">
+<button onClick="{{goCalc}}" style="font: 600 13px Inter, sans-serif; min-height: 44px; padding: 8px 14px; border-radius: 8px; cursor: pointer; border: 0; background: #2448E8; color: #fff">Sign in</button>
+</sc-if>
+</div>
+</header>
+
+<sc-if value="{{onLogin}}" hint-placeholder-val="{{false}}">
+<main style="max-width: 1280px; margin: 0 auto; padding: 64px 24px; display: flex; justify-content: center">
+<form onSubmit="{{signIn}}" style="width: 100%; max-width: 440px; background: #fff; border: 1px solid #E3E7EF; border-radius: 16px; padding: 32px; box-sizing: border-box; display: flex; flex-direction: column; gap: 18px">
+<svg width="44" height="44" viewBox="0 0 28 28" aria-hidden="true"><rect x="1" y="1" width="26" height="26" rx="7" fill="#2448E8"></rect><path d="M8 18h4v-8H8zM14 18h6v-4h-6z" fill="#fff"></path></svg>
+<div>
+<h1 style="margin: 0; font: 700 26px 'Space Grotesk', sans-serif">Sign in to calculate prices</h1>
+<p style="margin: 8px 0 0; color: #475467; font-size: 15px; line-height: 1.5">The calculator is for the platform team. The price list stays open to everyone.</p>
+</div>
+<button type="button" onClick="{{sso}}" style="font: 600 15px Inter, sans-serif; min-height: 48px; border-radius: 10px; cursor: pointer; border: 1px solid #CBD2DE; background: #fff; color: #0F172A; display: flex; align-items: center; justify-content: center; gap: 10px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#0F172A" stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"></rect><path d="M8 10V7a4 4 0 0 1 8 0v3"></path></svg>Continue with company SSO</button>
+<div style="display: flex; align-items: center; gap: 12px; color: #475467; font-size: 13px"><span style="flex: 1; border-top: 1px solid #E3E7EF"></span>or with email<span style="flex: 1; border-top: 1px solid #E3E7EF"></span></div>
+<label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 600; color: #344054">Work email
+<input type="text" autocomplete="username" value="{{loginEmail}}" onChange="{{setLoginEmail}}" placeholder="you@company.com"></label>
+<label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 600; color: #344054">Password
+<input type="password" autocomplete="current-password" value="{{loginPw}}" onChange="{{setLoginPw}}"></label>
+<sc-if value="{{hasLoginErr}}" hint-placeholder-val="{{false}}"><p role="alert" style="margin: 0; color: #B42318; font-size: 14px">{{loginErr}}</p></sc-if>
+<button type="submit" style="font: 600 16px Inter, sans-serif; min-height: 48px; border-radius: 10px; cursor: pointer; border: 0; background: #2448E8; color: #fff">Sign in</button>
+<p style="margin: 0; font-size: 13px; color: #475467; line-height: 1.5">Your role, Preparer or Approver, comes from your account. In this prototype an email that starts with "approver" signs in as an Approver.</p>
+<button type="button" onClick="{{goList}}" style="font: 600 14px Inter, sans-serif; min-height: 44px; border: 0; background: transparent; color: #2448E8; cursor: pointer">View the price list without signing in</button>
+</form>
+</main>
+</sc-if>
+
+<sc-if value="{{onCalc}}" hint-placeholder-val="{{true}}">
+<main style="max-width: 1280px; margin: 0 auto; padding: 28px 24px 64px; display: flex; flex-direction: column; gap: 24px">
+
+<div style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px">
+<div>
+<h1 style="margin: 0; font: 700 32px 'Space Grotesk', sans-serif">Calculate price</h1>
+<p style="margin: 6px 0 0; color: #475467; font-size: 15px">Price per 1M tokens from benchmark knees, with idle time in the cost. Nothing reaches the price list until an approver signs it off.</p>
+</div>
+<div style="display: flex; gap: 12px; flex-wrap: wrap">
+<label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 600; color: #475467">Model
+<select style="min-width: 220px"><option>Gemma 4 31B-it</option></select></label>
+<label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 600; color: #475467">Deployment
+<select style="min-width: 260px"><option>Tiered CPU KV + EPP · g4-standard-384</option></select></label>
+</div>
+</div>
+
+<div style="display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start">
+
+<div style="flex: 1 1 380px; min-width: 0; display: flex; flex-direction: column; gap: 16px">
+
+<section style="background: #fff; border: 1px solid #E3E7EF; border-radius: 12px; padding: 20px; display: flex; flex-direction: column; gap: 14px">
+<div style="display: flex; justify-content: space-between; align-items: center; gap: 12px">
+<h2 style="margin: 0; font: 600 17px 'Space Grotesk', sans-serif">1 · Benchmark runs</h2>
+<label style="font-size: 14px; font-weight: 600; color: #2448E8; border: 1px solid #2448E8; border-radius: 8px; padding: 10px 14px; cursor: pointer; min-height: 44px; box-sizing: border-box; display: inline-flex; align-items: center">Upload runs<input type="file" accept=".gz,.tgz,.json" onChange="{{onUpload}}" style="position: absolute; width: 1px; height: 1px; opacity: 0"></label>
+</div>
+<p style="margin: 0; font-size: 13px; color: #475467">{{uploadMsg}}</p>
+<div style="overflow-x: auto">
+<table class="t">
+<thead><tr><th scope="col" style="width: 12%">Use</th><th scope="col" style="width: 40%">Workload</th><th scope="col" style="width: 48%">Knee at {{tierName}}</th></tr></thead>
+<tbody>
+<sc-for list="{{runs}}" as="r" hint-placeholder-count="4">
+<tr><td><input type="checkbox" checked="{{r.on}}" onChange="{{r.toggle}}" aria-label="Use {{r.name}}" style="width: 20px; height: 20px"></td>
+<th scope="row" style="font-weight: 600; text-align: left; padding: 12px; border-bottom: 1px solid #EEF1F6"><div>{{r.name}}</div><div style="font: 400 12px ui-monospace, Menlo, monospace; color: #475467; margin-top: 2px">{{r.run}}</div></th>
+<td><div style="{{r.kneeStyle}}">{{r.knee}}</div></td></tr>
+</sc-for>
+</tbody>
+</table>
+</div>
+</section>
+
+<section style="background: #fff; border: 1px solid #E3E7EF; border-radius: 12px; padding: 20px; display: flex; flex-direction: column; gap: 14px">
+<h2 style="margin: 0; font: 600 17px 'Space Grotesk', sans-serif">2 · Cost and demand</h2>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
+<sc-for list="{{fields}}" as="f" hint-placeholder-count="7">
+<label style="display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 600; color: #344054">{{f.label}}
+<input type="number" value="{{f.val}}" step="{{f.step}}" onChange="{{f.set}}"></label>
+</sc-for>
+</div>
+<div style="font-size: 13px; color: #475467">Traffic mix, % of tokens (normalised to 100). Default: chat apps with a fixed system prompt 50 (gp-multiturn), voice bots 20 (agentic-replay as a stand-in), others 30 (gp-chat 15 + gp-heavy-tail 15).</div>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
+<sc-for list="{{mixFields}}" as="f" hint-placeholder-count="4">
+<label style="display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 600; color: #344054">{{f.label}}
+<input type="number" value="{{f.val}}" step="5" onChange="{{f.set}}"></label>
+</sc-for>
+</div>
+</section>
+
+<section style="background: #fff; border: 1px solid #E3E7EF; border-radius: 12px; padding: 20px; display: flex; flex-direction: column; gap: 14px">
+<h2 style="margin: 0; font: 600 17px 'Space Grotesk', sans-serif">3 · Service tiers and token weights</h2>
+<div style="display: flex; flex-direction: column; gap: 10px">
+<sc-for list="{{tierToggles}}" as="t" hint-placeholder-count="4">
+<div style="display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: end">
+<button onClick="{{t.toggle}}" aria-pressed="{{t.on}}" style="{{t.style}}">{{t.label}}</button>
+<label style="display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 600; color: #344054">TTFT p90 (s)
+<input type="number" value="{{t.ttft}}" step="0.1" min="0" placeholder="No limit" aria-label="{{t.label}} p90 TTFT limit in seconds" onChange="{{t.setTtft}}"></label>
+<label style="display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 600; color: #344054">TPOT p90 (ms)
+<input type="number" value="{{t.tpot}}" step="10" min="0" placeholder="No limit" aria-label="{{t.label}} p90 TPOT limit in milliseconds" onChange="{{t.setTpot}}"></label>
+</div>
+</sc-for>
+</div>
+<p style="margin: 0; font-size: 13px; color: #475467">Tiers switched on are priced and offered. Set each tier's p90 TTFT and TPOT limit, or leave one blank for no limit. Each workload is priced at its highest-load stage within both limits.</p>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
+<sc-for list="{{weightFields}}" as="f" hint-placeholder-count="2">
+<label style="display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 600; color: #344054">{{f.label}}
+<input type="number" value="{{f.val}}" step="{{f.step}}" onChange="{{f.set}}"></label>
+</sc-for>
+</div>
+<p style="margin: 0; font-size: 13px; color: #B54708">Weights are assumed until the shape-grid and prefix-hit runs are fitted.</p>
+</section>
+
+<button onClick="{{recalc}}" style="{{recalcStyle}}">Recalculate</button>
+</div>
+
+<div style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; gap: 16px">
+
+<sc-if value="{{stale}}" hint-placeholder-val="{{false}}">
+<div role="status" style="background: #FFFAEB; border: 1px solid #FEC84B; color: #93370D; border-radius: 12px; padding: 14px 16px; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between">
+<span style="font-weight: 600">Inputs changed. Recalculate to update the prices below.</span>
+<button onClick="{{recalc}}" style="font: 600 14px Inter, sans-serif; background: #93370D; color: #fff; border: 0; border-radius: 8px; padding: 10px 16px; min-height: 44px; cursor: pointer">Recalculate</button>
+</div>
+</sc-if>
+
+<section style="{{resultStyle}}">
+<div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px">
+<h2 style="margin: 0; font: 600 20px 'Space Grotesk', sans-serif">Rate card, per 1M tokens</h2>
+<span style="font-size: 13px; color: #475467">{{costLine}}</span>
+</div>
+<div style="overflow-x: auto">
+<table class="t">
+<thead><tr><th scope="col" style="width: 22%">Tier</th><th scope="col" style="width: 15%; text-align: right">Input</th><th scope="col" style="width: 15%; text-align: right">Cached input</th><th scope="col" style="width: 15%; text-align: right">Output</th><th scope="col" style="width: 15%; text-align: right">Blended</th><th scope="col" style="width: 18%">Detail</th></tr></thead>
+<tbody>
+<sc-for list="{{card}}" as="c" hint-placeholder-count="4">
+<tr>
+<th scope="row" style="text-align: left; padding: 12px; border-bottom: 1px solid #EEF1F6"><div style="font-weight: 600">{{c.name}}</div><div style="font-size: 12px; color: #475467; font-weight: 400">{{c.slo}}</div></th>
+<td style="text-align: right; font-variant-numeric: tabular-nums; font-weight: 600"><div style="{{c.inStyle}}">{{c.pin}}</div></td>
+<td style="text-align: right; font-variant-numeric: tabular-nums"><div style="{{c.errStyle}}">{{c.pc}}</div></td>
+<td style="text-align: right; font-variant-numeric: tabular-nums">{{c.pout}}</td>
+<td style="text-align: right; font-variant-numeric: tabular-nums">{{c.bl}}</td>
+<td><button onClick="{{c.pick}}" style="{{c.pickStyle}}">{{c.pickLabel}}</button></td>
+</tr>
+</sc-for>
+</tbody>
+</table>
+</div>
+<p style="margin: 0; font-size: 13px; color: #475467">Prices are rounded up to the next paisa. US$ at ₹{{fx}} per $: input {{usdIn}}, output {{usdOut}} ({{tierName}}).</p>
+</section>
+
+<section style="background: #fff; border: 1px solid #E3E7EF; border-radius: 12px; padding: 20px; display: flex; flex-direction: column; gap: 14px">
+<h2 style="margin: 0; font: 600 17px 'Space Grotesk', sans-serif">How the {{tierName}} price is built</h2>
+<ol style="margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; font-size: 14px; line-height: 1.5">
+<sc-for list="{{steps}}" as="s" hint-placeholder-count="4"><li><span style="font-weight: 600">{{s.t}}</span> <span style="font-family: ui-monospace, Menlo, monospace; font-size: 13px; color: #344054">{{s.v}}</span></li></sc-for>
+</ol>
+<h3 style="margin: 8px 0 0; font-size: 14px; font-weight: 600">Cost recovered per workload at this rate card</h3>
+<div style="display: flex; flex-direction: column; gap: 10px">
+<sc-for list="{{recovery}}" as="r" hint-placeholder-count="4">
+<div style="display: grid; grid-template-columns: 150px minmax(0, 1fr) 64px; gap: 12px; align-items: center; font-size: 14px">
+<span>{{r.name}}</span>
+<div style="position: relative; height: 12px; background: #EEF1F6; border-radius: 6px"><div style="{{r.bar}}"></div><div style="position: absolute; left: 50%; top: -4px; bottom: -4px; border-left: 2px dashed #475467"></div></div>
+<span style="{{r.tagStyle}}">{{r.pct}}</span>
+</div>
+</sc-for>
+</div>
+<p style="margin: 0; font-size: 13px; color: #475467">Dashed line is 100%. * not in the mix. Outside 90–110% is flagged: that workload is subsidised by, or subsidises, the others.</p>
+</section>
+
+<section style="background: #fff; border: 1px solid #E3E7EF; border-radius: 12px; padding: 20px; display: flex; flex-direction: column; gap: 16px">
+<div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px">
+<h2 style="margin: 0; font: 600 17px 'Space Grotesk', sans-serif">Approval</h2>
+<ol aria-label="Approval steps" style="margin: 0; padding: 0; list-style: none; display: flex; gap: 6px; flex-wrap: wrap">
+<sc-for list="{{stepper}}" as="s" hint-placeholder-count="3"><li style="{{s.style}}">{{s.label}}</li></sc-for>
+</ol>
+</div>
+
+<sc-if value="{{showSubmit}}" hint-placeholder-val="{{true}}">
+<div style="display: flex; flex-direction: column; gap: 10px">
+<label style="display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 600; color: #344054">Note for the approver
+<textarea rows="2" value="{{note}}" onChange="{{setNote}}" placeholder="What changed and why"></textarea></label>
+<div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: center">
+<button onClick="{{submit}}" disabled="{{submitDisabled}}" style="{{submitStyle}}">Submit v{{nextVersion}} for approval</button>
+<span style="font-size: 13px; color: #475467">{{submitHint}}</span>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{showPending}}" hint-placeholder-val="{{false}}">
+<div style="background: #F5F8FF; border: 1px solid #C7D7FE; border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 10px">
+<div style="font-weight: 600">v{{pending.n}} is waiting for approval</div>
+<div style="font-size: 14px; color: #344054">Submitted by {{pending.by}} on {{pending.at}}. Blended {{pending.blended}} ({{pending.tier}}). Note: {{pending.note}}</div>
+<sc-if value="{{isApprover}}" hint-placeholder-val="{{true}}">
+<label style="display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 600; color: #344054">Approver comment
+<input type="text" value="{{comment}}" onChange="{{setComment}}" placeholder="Required to reject"></label>
+<div style="display: flex; flex-wrap: wrap; gap: 12px">
+<button onClick="{{approve}}" style="font: 600 15px Inter, sans-serif; background: #067647; color: #fff; border: 0; border-radius: 8px; padding: 12px 18px; min-height: 44px; cursor: pointer">Approve and list</button>
+<button onClick="{{reject}}" style="font: 600 15px Inter, sans-serif; background: #fff; color: #B42318; border: 1px solid #B42318; border-radius: 8px; padding: 12px 18px; min-height: 44px; cursor: pointer">Reject</button>
+</div>
+</sc-if>
+<sc-if value="{{notApprover}}" hint-placeholder-val="{{false}}">
+<div style="font-size: 14px; color: #475467">An approver must sign this off. The preparer cannot approve their own version. Sign out and sign in as an approver to try it.</div>
+</sc-if>
+</div>
+</sc-if>
+
+<div style="overflow-x: auto">
+<table class="t">
+<thead><tr><th scope="col" style="width: 10%">Version</th><th scope="col" style="width: 18%">Status</th><th scope="col" style="width: 16%">Blended</th><th scope="col" style="width: 28%">Submitted</th><th scope="col" style="width: 28%">Decision</th></tr></thead>
+<tbody>
+<sc-for list="{{versions}}" as="v" hint-placeholder-count="0">
+<tr><th scope="row" style="text-align: left; padding: 12px; border-bottom: 1px solid #EEF1F6">v{{v.n}}</th><td><span style="{{v.chip}}">{{v.status}}</span></td><td style="font-variant-numeric: tabular-nums">{{v.blended}}</td><td>{{v.by}} · {{v.at}}</td><td>{{v.decision}}</td></tr>
+</sc-for>
+</tbody>
+</table>
+</div>
+<sc-if value="{{noVersions}}" hint-placeholder-val="{{true}}"><p style="margin: 0; font-size: 14px; color: #475467">No versions yet. Submit the rate card above to start.</p></sc-if>
+</section>
+
+</div>
+</div>
+</main>
+</sc-if>
+
+<sc-if value="{{onList}}" hint-placeholder-val="{{false}}">
+<main style="max-width: 1280px; margin: 0 auto; padding: 28px 24px 64px; display: flex; flex-direction: column; gap: 24px">
+<div style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px">
+<div>
+<h1 style="margin: 0; font: 700 32px 'Space Grotesk', sans-serif">Price list</h1>
+<p style="margin: 6px 0 0; color: #475467; font-size: 15px">Approved prices per 1M tokens. Committed volume is a minimum charge; usage above it is billed at the same rates.</p>
+</div>
+<div role="group" aria-label="Currency" style="display: flex; gap: 4px; background: #fff; border: 1px solid #E3E7EF; border-radius: 10px; padding: 4px">
+<button onClick="{{inInr}}" style="{{curInrStyle}}">₹ INR</button>
+<button onClick="{{inUsd}}" style="{{curUsdStyle}}">$ USD</button>
+</div>
+</div>
+
+<sc-if value="{{listEmpty}}" hint-placeholder-val="{{true}}">
+<div style="background: #fff; border: 1px dashed #CBD2DE; border-radius: 12px; padding: 48px 24px; text-align: center; display: flex; flex-direction: column; gap: 8px; align-items: center">
+<div style="font: 600 18px 'Space Grotesk', sans-serif">No approved prices yet</div>
+<div style="color: #475467; font-size: 15px; max-width: 520px">A model appears here once a rate card is submitted on Calculate price and an approver signs it off.</div>
+<button onClick="{{goCalc}}" style="margin-top: 8px; font: 600 15px Inter, sans-serif; background: #2448E8; color: #fff; border: 0; border-radius: 8px; padding: 12px 18px; min-height: 44px; cursor: pointer">Go to Calculate price</button>
+</div>
+</sc-if>
+
+<sc-if value="{{listShown}}" hint-placeholder-val="{{false}}">
+<article style="background: #fff; border: 1px solid #E3E7EF; border-radius: 12px; padding: 24px; display: flex; flex-direction: column; gap: 16px">
+<div style="display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; align-items: flex-start">
+<div>
+<h2 style="margin: 0; font: 700 24px 'Space Grotesk', sans-serif">Gemma 4 31B-it</h2>
+<div style="margin-top: 4px; font-size: 14px; color: #475467">Tiered CPU KV + EPP on g4-standard-384 · 32k context</div>
+</div>
+<div style="display: flex; flex-direction: column; align-items: flex-end; gap: 4px">
+<span style="font: 600 13px Inter, sans-serif; color: #067647; background: #ECFDF3; border-radius: 999px; padding: 4px 10px">v{{listed.n}} · approved</span>
+<span style="font-size: 13px; color: #475467">Approved by {{listed.approver}} on {{listed.decidedAt}}</span>
+</div>
+</div>
+<div style="overflow-x: auto">
+<table class="t">
+<thead><tr><th scope="col" style="width: 24%">Tier</th><th scope="col" style="width: 16%; text-align: right">Input</th><th scope="col" style="width: 16%; text-align: right">Cached input</th><th scope="col" style="width: 16%; text-align: right">Output</th><th scope="col" style="width: 28%; text-align: right">Blended, reference mix</th></tr></thead>
+<tbody>
+<sc-for list="{{listRows}}" as="c" hint-placeholder-count="3">
+<tr><th scope="row" style="text-align: left; padding: 12px; border-bottom: 1px solid #EEF1F6"><div style="font-weight: 600">{{c.name}}</div><div style="font-size: 12px; color: #475467; font-weight: 400">{{c.slo}}</div></th>
+<td style="text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; font-size: 16px">{{c.pin}}</td>
+<td style="text-align: right; font-variant-numeric: tabular-nums">{{c.pc}}</td>
+<td style="text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; font-size: 16px">{{c.pout}}</td>
+<td style="text-align: right; font-variant-numeric: tabular-nums; color: #475467">{{c.bl}}</td></tr>
+</sc-for>
+</tbody>
+</table>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px 24px; font-size: 13px; color: #475467">
+<span>Reference mix: {{listed.mix}}</span>
+<span>Utilization assumed: {{listed.util}}%</span>
+<span style="font-family: ui-monospace, Menlo, monospace">GET /v1/rate-cards/gemma-4-31b/current</span>
+</div>
+</article>
+</sc-if>
+</main>
+</sc-if>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1700}}'>
+// Per stage: [load, input tok/s, output tok/s, cached share of input, p90 TTFT s, p90 TPOT ms]
+const K = {
+  'gp-multiturn': { run: '20261210-005044', unit: 'users', stages: [[16, 5797.0, 435.8, 0.8273, 0.2438, 10.05], [64, 22991.3, 1839.3, 0.8290, 0.3247, 12.08], [128, 44830.9, 3475.7, 0.8410, 0.3228, 13.27], [192, 63522.6, 4835.1, 0.8412, 0.3914, 16.21], [256, 79114.8, 6061.2, 0.8395, 0.4054, 18.46], [320, 97489.6, 7338.5, 0.8457, 0.4327, 20.78], [384, 111498.5, 8460.3, 0.8446, 0.5047, 22.74], [448, 123602.9, 9359.2, 0.8413, 0.5760, 27.75], [512, 132743.8, 10019.8, 0.8429, 0.7285, 34.32], [640, 141737.9, 10717.9, 0.8421, 1.0750, 45.05]] },
+  'gp-chat': { run: '20261211-010959', unit: 'req/s', stages: [[0.2, 266.6, 52.6, 0.0000, 1.4110, 9.84], [2, 2669.2, 546.9, 0.0000, 0.3547, 17.05], [4, 5210.0, 1087.2, 0.0000, 0.3826, 18.69], [8, 10402.1, 2238.1, 0.0000, 0.4418, 20.93], [12, 15840.0, 3420.5, 0.0000, 0.4331, 27.49], [16, 20583.1, 4298.1, 0.0000, 0.4531, 32.42], [20, 26588.6, 5507.0, 0.0000, 0.4785, 37.44], [24, 31007.1, 6469.3, 0.0000, 0.5282, 48.60], [28, 35796.5, 7461.2, 0.0000, 0.6692, 73.44], [32, 38350.5, 7919.2, 0.0000, 9.7011, 101.99], [36, 38933.6, 7879.8, 0.0000, 28.1952, 112.00], [40, 39923.4, 8051.2, 0.0000, 48.1516, 113.84]] },
+  'agentic-replay': { run: '20261210-020535', unit: 'sessions', stages: [[8, 13403.9, 143.5, 0.8398, 0.6478, 12.69], [16, 27801.9, 295.5, 0.8036, 0.8753, 11.99], [32, 53131.4, 686.7, 0.7812, 1.1635, 13.48], [64, 112868.8, 1114.3, 0.8573, 0.9808, 16.85], [96, 143143.8, 1570.2, 0.8277, 1.1845, 23.83], [128, 177659.3, 1970.0, 0.8258, 1.4440, 34.87], [160, 185360.8, 2031.7, 0.8030, 2.0778, 49.87], [192, 205090.0, 2274.2, 0.8026, 2.3352, 62.85], [256, 192963.3, 2096.1, 0.7519, 4.4187, 106.74]] },
+  'gp-heavy-tail': { run: '20261211-023142', unit: 'req/s', stages: [[0.2, 280.0, 28.3, 0.0000, 1.4133, 19.90], [1, 1828.1, 226.9, 0.0000, 0.4525, 15.65], [2, 4511.1, 488.8, 0.0000, 0.7108, 24.75], [4, 8485.6, 909.8, 0.0000, 0.7093, 22.20], [6, 12936.6, 1407.5, 0.0000, 0.7554, 24.82], [8, 17183.0, 1920.0, 0.0000, 0.7825, 24.77], [10, 21903.2, 2247.9, 0.0000, 0.7979, 31.59], [12, 25478.6, 2711.5, 0.0000, 0.7686, 35.05], [14, 29651.9, 3059.2, 0.0000, 0.8110, 42.93], [16, 32898.3, 3355.3, 0.0000, 0.8728, 54.49], [18, 37850.3, 3811.5, 0.0000, 0.9890, 75.47], [20, 40677.2, 4064.6, 0.0000, 1.4622, 116.48], [24, 44526.3, 4444.2, 0.0000, 20.9315, 193.03]] }
+};
+const WL = ['gp-multiturn', 'gp-chat', 'agentic-replay', 'gp-heavy-tail'];
+const TIERS = [['interactive', 'Interactive'], ['standard', 'Standard'], ['agent', 'Agent'], ['batch', 'Batch']];
+const blank = (x) => x == null || String(x).trim() === '';
+const lim = (x) => blank(x) ? Infinity : num(x);
+const sloOf = (s) => blank(s.ttft) && blank(s.tpot) ? 'No latency limit' : [blank(s.ttft) ? '' : 'TTFT ≤ ' + s.ttft + ' s', blank(s.tpot) ? '' : 'TPOT ≤ ' + s.tpot + ' ms'].filter(Boolean).join(' · ');
+// Knee: the highest-load stage with p90 TTFT and p90 TPOT both within the tier's limits. A blank limit is no limit.
+const kneeOf = (n, s) => K[n].stages.filter((g) => g[4] <= lim(s.ttft) && g[5] <= lim(s.tpot)).reduce((a, g) => !a || g[0] > a[0] ? g : a, null);
+const num = (v) => { const x = parseFloat(v); return isFinite(x) ? x : 0; };
+const up = (x) => Math.ceil(x * 100 - 1e-9) / 100;
+const inr = (x) => '₹' + up(x).toFixed(2);
+const usd = (x) => '$' + x.toFixed(4);
+const pill = (on) => 'font: 600 14px Inter, sans-serif; min-height: 44px; padding: 8px 14px; border-radius: 999px; cursor: pointer; border: 1px solid ' + (on ? '#2448E8; background: #2448E8; color: #fff' : '#CBD2DE; background: #fff; color: #0F172A');
+const tab = (on) => 'font: 600 14px Inter, sans-serif; min-height: 44px; padding: 8px 16px; border-radius: 8px; cursor: pointer; border: 0; ' + (on ? 'background: #fff; color: #0F172A' : 'background: transparent; color: #D0D5DD');
+const chip = (bg, fg) => 'font: 600 12px Inter, sans-serif; border-radius: 999px; padding: 4px 10px; background: ' + bg + '; color: ' + fg;
+const today = () => new Date().toISOString().slice(0, 10);
+
+function price(v) {
+  const hr = num(v.units) * num(v.cud) / 8760 * (1 + num(v.oh) / 100);
+  const u = Math.min(100, Math.max(1, num(v.util))) / 100, w = num(v.w), c = num(v.c);
+  const use = WL.filter((n) => v.on[n] && num(v.mix[n]) > 0);
+  const tot = use.reduce((a, n) => a + num(v.mix[n]), 0) || 1;
+  const tiers = {};
+  TIERS.forEach((t) => {
+    const rows = WL.filter((n) => v.on[n]).map((n) => {
+      const k = kneeOf(n, v.slo[t[0]]);
+      if (!k) return { n, k: null };
+      const e = k[1] * (1 - k[3]) + c * k[1] * k[3] + w * k[2], T = k[1] + k[2];
+      return { n, k, e, T, sh: use.includes(n) ? num(v.mix[n]) / tot : 0 };
+    });
+    const missing = rows.filter((r) => use.includes(r.n) && !r.k);
+    if (!use.length) { tiers[t[0]] = { ok: false, err: 'Mix has no workload with a run selected' }; return; }
+    if (missing.length) { tiers[t[0]] = { ok: false, err: missing.map((r) => r.n).join(', ') + ' has no stage within this limit' }; return; }
+    const m = rows.filter((r) => r.sh > 0);
+    const Tmix = 1 / m.reduce((a, r) => a + r.sh / r.T, 0), q = m.reduce((a, r) => a + r.sh * r.e / r.T, 0), cap = Tmix * q;
+    const pin = hr / (cap * u * 3600) * 1e6;
+    tiers[t[0]] = { ok: true, Tmix, q, cap, pin, pc: pin * c, pout: pin * w, bl: pin * q, rows };
+  });
+  return { hr, u, tiers };
+}
+
+class Component extends DCLogic {
+  constructor(p) {
+    super(p);
+    const v = { cud: '333000', units: '8', oh: '15', fx: '88', util: '50', w: '4', c: '0.1',
+      mix: { 'gp-multiturn': '50', 'gp-chat': '15', 'agentic-replay': '20', 'gp-heavy-tail': '15' },
+      on: { 'gp-multiturn': true, 'gp-chat': true, 'agentic-replay': true, 'gp-heavy-tail': true },
+      tiers: { interactive: false, standard: true, agent: true, batch: true },
+      slo: { interactive: { ttft: '0.5', tpot: '50' }, standard: { ttft: '3', tpot: '500' }, agent: { ttft: '3', tpot: '250' }, batch: { ttft: '', tpot: '' } } };
+    this.state = { page: 'calc', user: null, loginEmail: '', loginPw: '', loginErr: '', cur: 'inr', detail: 'standard', v, applied: JSON.parse(JSON.stringify(v)),
+      versions: [], note: '', comment: '', uploadMsg: '4 runs stored · tiered, 10–11 Dec. Upload a .tar.gz of run folders or a stages.json.' };
+  }
+  edit(fn) { const v = JSON.parse(JSON.stringify(this.state.v)); fn(v); this.setState({ v }); }
+
+  renderVals() {
+    const S = this.state, A = S.applied, r = price(A);
+    const stale = JSON.stringify(S.v) !== JSON.stringify(A);
+    const fx = num(A.fx) || 1, det = r.tiers[S.detail] || {}, tierName = TIERS.find((t) => t[0] === S.detail)[1];
+    const offered = TIERS.filter((t) => A.tiers[t[0]]);
+    const blocked = offered.filter((t) => !r.tiers[t[0]].ok);
+    const pending = S.versions.find((x) => x.status === 'Pending');
+    const listedV = S.versions.find((x) => x.status === 'Approved');
+    const sameAsPending = pending && pending.key === JSON.stringify(A);
+    const canSubmit = !stale && !pending && offered.length && !blocked.length;
+    const hint = stale ? 'Recalculate first: the card above is out of date.' : pending ? 'v' + pending.n + ' is already waiting for approval.'
+      : !offered.length ? 'Switch on at least one tier.' : blocked.length ? blocked.map((t) => t[1]).join(', ') + ' cannot be priced: switch it off or change the mix.' : 'Submitting freezes these inputs and runs as version ' + (S.versions.length + 1) + ' for an approver.';
+    const fld = (key, label, step) => ({ label, val: S.v[key], step, set: (e) => { const x = e.target.value; this.edit((v) => { v[key] = x; }); } });
+    const stage = !S.versions.length ? 0 : pending ? 1 : listedV ? 2 : 0;
+    const stepLbl = ['Draft', 'Pending approval', 'Approved and listed'];
+    const card = TIERS.filter((t) => A.tiers[t[0]] || t[0] === S.detail).map((t) => { const x = r.tiers[t[0]];
+      const sel = t[0] === S.detail;
+      return { name: t[1] + (A.tiers[t[0]] ? '' : ' (off)'), slo: sloOf(A.slo[t[0]]),
+        pin: x.ok ? inr(x.pin) : 'Not offered', pc: x.ok ? inr(x.pc) : x.err, pout: x.ok ? inr(x.pout) : '', bl: x.ok ? inr(x.bl) : '',
+        inStyle: x.ok ? '' : 'color: #B42318', errStyle: x.ok ? '' : 'color: #475467; font-size: 13px; text-align: left; min-width: 180px',
+        pick: () => this.setState({ detail: t[0] }), pickLabel: sel ? 'Shown below' : 'Show working',
+        pickStyle: 'font: 600 13px Inter, sans-serif; min-height: 44px; padding: 8px 12px; border-radius: 8px; cursor: pointer; border: 1px solid ' + (sel ? '#2448E8; background: #EEF2FF; color: #2448E8' : '#CBD2DE; background: #fff; color: #344054') }; });
+    const steps = det.ok ? [
+      { t: 'Cost per hour', v: A.units + ' × ₹' + num(A.cud).toLocaleString('en-IN') + ' ÷ 8,760 × ' + (1 + num(A.oh) / 100).toFixed(2) + ' = ₹' + r.hr.toFixed(1) },
+      { t: 'Mix throughput at the knee', v: Math.round(det.Tmix).toLocaleString('en-IN') + ' tok/s, ' + det.q.toFixed(3) + ' input-equivalents per token' },
+      { t: 'Capacity', v: Math.round(det.cap).toLocaleString('en-IN') + ' input-equivalent tok/s' },
+      { t: 'Input price', v: '₹' + r.hr.toFixed(1) + ' ÷ (' + Math.round(det.cap).toLocaleString('en-IN') + ' × ' + Math.round(r.u * 100) + '% × 3,600) × 1M = ₹' + det.pin.toFixed(4) },
+      { t: 'Other prices', v: 'output × ' + A.w + ', cached × ' + A.c + ', blended × ' + det.q.toFixed(3) }]
+      : [{ t: 'Not priced:', v: det.err || '' }];
+    const recovery = det.ok ? det.rows.map((x) => { const pct = x.k ? x.e / det.cap * 100 : 0, off = pct < 90 || pct > 110;
+      return { name: x.n + (x.sh > 0 ? '' : ' *'), pct: x.k ? pct.toFixed(0) + '%' : '—',
+        bar: 'position: absolute; left: 0; top: 0; bottom: 0; border-radius: 6px; width: ' + Math.min(100, pct / 2) + '%; background: ' + (off ? '#E04F16' : '#2448E8'),
+        tagStyle: 'text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; color: ' + (off ? '#B93815' : '#0F172A') }; }) : [];
+    const chips = { Pending: chip('#EEF2FF', '#2448E8'), Approved: chip('#ECFDF3', '#067647'), Rejected: chip('#FEF3F2', '#B42318'), Superseded: chip('#F2F4F7', '#475467') };
+    const cv = (x) => S.cur === 'inr' ? inr(x) : usd(x / (num(listedV && listedV.inputs.fx) || 88));
+    const listRows = listedV ? TIERS.filter((t) => listedV.inputs.tiers[t[0]]).map((t) => { const x = listedV.result.tiers[t[0]];
+      return { name: t[1], slo: sloOf(listedV.inputs.slo[t[0]]), pin: cv(x.pin), pc: cv(x.pc), pout: cv(x.pout), bl: cv(x.bl) }; }) : [];
+    const totalMix = WL.reduce((a, n) => a + (A.on[n] ? num(A.mix[n]) : 0), 0);
+    return {
+      onCalc: S.page === 'calc' && !!S.user, onLogin: S.page === 'calc' && !S.user, onList: S.page === 'list',
+      signedIn: !!S.user, signedOut: !S.user,
+      user: S.user ? { email: S.user.email, roleName: S.user.role === 'approver' ? 'Approver' : 'Preparer', initial: S.user.email.charAt(0).toUpperCase() } : { email: '', roleName: '', initial: '' },
+      signOut: () => this.setState({ user: null, page: 'list', loginPw: '' }),
+      loginEmail: S.loginEmail, loginPw: S.loginPw, loginErr: S.loginErr, hasLoginErr: !!S.loginErr,
+      setLoginEmail: (e) => this.setState({ loginEmail: e.target.value, loginErr: '' }),
+      setLoginPw: (e) => this.setState({ loginPw: e.target.value, loginErr: '' }),
+      sso: () => this.setState({ user: { email: 'platform@company.com', role: 'preparer' }, loginErr: '' }),
+      signIn: (e) => { e.preventDefault(); const em = S.loginEmail.trim();
+        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) { this.setState({ loginErr: 'Enter your work email.' }); return; }
+        if (!S.loginPw) { this.setState({ loginErr: 'Enter your password.' }); return; }
+        this.setState({ user: { email: em, role: /^approver/i.test(em) ? 'approver' : 'preparer' }, loginPw: '', loginErr: '' }); },
+      goCalc: () => this.setState({ page: 'calc' }), goList: () => this.setState({ page: 'list' }),
+      tabCalcStyle: tab(S.page === 'calc'), tabListStyle: tab(S.page === 'list'),
+      uploadMsg: S.uploadMsg,
+      onUpload: (e) => { const f = e.target.files && e.target.files[0]; if (f) this.setState({ uploadMsg: f.name + ' selected. The service parses it and lists new runs here; runs already stored are skipped.' }); },
+      tierName,
+      runs: WL.map((n) => { const k = kneeOf(n, A.slo[S.detail]);
+        return { name: n, run: K[n].run, on: !!S.v.on[n], toggle: () => this.edit((v) => { v.on[n] = !v.on[n]; }),
+          knee: k ? k[0] + ' ' + K[n].unit + ' · ' + Math.round(k[1] + k[2]).toLocaleString('en-IN') + ' tok/s' : 'No stage within ' + tierName,
+          kneeStyle: 'font-size: 14px; font-variant-numeric: tabular-nums; color: ' + (k ? '#0F172A' : '#B42318') }; }),
+      fields: [fld('cud', 'CUD per g4-standard-48 (₹ / yr)', 1000), fld('units', 'g4-standard-48 units', 1), fld('oh', 'Overhead (%)', 1), fld('util', 'Utilization (%)', 5), fld('fx', '₹ per US$', 0.5)],
+      mixFields: WL.map((n) => ({ label: n, val: S.v.mix[n], set: (e) => { const x = e.target.value; this.edit((v) => { v.mix[n] = x; }); } })),
+      tierToggles: TIERS.map((t) => ({ label: t[1], on: !!S.v.tiers[t[0]], style: pill(!!S.v.tiers[t[0]]),
+        ttft: S.v.slo[t[0]].ttft, tpot: S.v.slo[t[0]].tpot,
+        setTtft: (e) => { const x = e.target.value; this.edit((v) => { v.slo[t[0]].ttft = x; }); },
+        setTpot: (e) => { const x = e.target.value; this.edit((v) => { v.slo[t[0]].tpot = x; }); },
+        toggle: () => this.edit((v) => { v.tiers[t[0]] = !v.tiers[t[0]]; }) })),
+      weightFields: [fld('w', 'Output weight (× input)', 0.5), fld('c', 'Cached-input weight (× input)', 0.05)],
+      recalc: () => this.setState({ applied: JSON.parse(JSON.stringify(S.v)) }),
+      recalcStyle: 'font: 600 16px Inter, sans-serif; min-height: 52px; border-radius: 10px; cursor: pointer; border: 0; color: #fff; background: ' + (stale ? '#2448E8' : '#667085'),
+      stale,
+      resultStyle: 'background: #fff; border: 1px solid #E3E7EF; border-radius: 12px; padding: 20px; display: flex; flex-direction: column; gap: 14px; opacity: ' + (stale ? 0.55 : 1),
+      costLine: '₹' + r.hr.toFixed(1) + ' per hour · ' + A.util + '% utilization · mix ' + (totalMix === 100 ? 'adds to 100' : 'normalised from ' + totalMix),
+      card, fx: A.fx,
+      usdIn: det.ok ? usd(det.pin / fx) : '—', usdOut: det.ok ? usd(det.pout / fx) : '—',
+      steps, recovery,
+      stepper: stepLbl.map((l, i) => ({ label: (i + 1) + '. ' + l, style: 'font: 600 12px Inter, sans-serif; border-radius: 999px; padding: 6px 10px; ' + (i === stage ? 'background: #2448E8; color: #fff' : i < stage ? 'background: #EEF2FF; color: #2448E8' : 'background: #F2F4F7; color: #475467') })),
+      showSubmit: !pending, showPending: !!pending, isApprover: !!S.user && S.user.role === 'approver' && !!pending && pending.by !== S.user.email, notApprover: !(!!S.user && S.user.role === 'approver' && !!pending && pending.by !== S.user.email),
+      note: S.note, setNote: (e) => this.setState({ note: e.target.value }),
+      comment: S.comment, setComment: (e) => this.setState({ comment: e.target.value }),
+      nextVersion: S.versions.length + 1, submitDisabled: !canSubmit, submitHint: hint,
+      submitStyle: 'font: 600 15px Inter, sans-serif; border: 0; border-radius: 8px; padding: 12px 18px; min-height: 44px; color: #fff; cursor: ' + (canSubmit ? 'pointer; background: #2448E8' : 'not-allowed; background: #98A2B3'),
+      submit: () => { if (!canSubmit || sameAsPending) return;
+        const n = S.versions.length + 1, st = r.tiers[S.detail];
+        this.setState({ note: '', versions: [{ n, status: 'Pending', by: S.user ? S.user.email : 'Preparer', at: today(), note: S.note || 'No note', key: JSON.stringify(A),
+          inputs: JSON.parse(JSON.stringify(A)), result: r, tierName, blended: st && st.ok ? inr(st.bl) : '—', decision: 'Waiting' }, ...S.versions] }); },
+      pending: pending ? { n: pending.n, by: pending.by, at: pending.at, note: pending.note, blended: pending.blended, tier: pending.tierName } : { n: '', by: '', at: '', note: '', blended: '', tier: '' },
+      approve: () => this.setState({ comment: '', page: 'list', versions: S.versions.map((x) => x === pending ? { ...x, status: 'Approved', approver: S.user ? S.user.email : 'Approver', decidedAt: today(), decision: 'Approved by ' + (S.user ? S.user.email : 'Approver') + ' · ' + today() + (S.comment ? ' · ' + S.comment : '') }
+        : x.status === 'Approved' ? { ...x, status: 'Superseded', decision: x.decision + ' · superseded by v' + pending.n } : x) }),
+      reject: () => { if (!S.comment.trim()) { this.setState({ comment: '' }); return; }
+        this.setState({ comment: '', versions: S.versions.map((x) => x === pending ? { ...x, status: 'Rejected', decision: 'Rejected · ' + S.comment } : x) }); },
+      versions: S.versions.map((x) => ({ n: x.n, status: x.status, chip: chips[x.status], blended: x.blended, by: x.by, at: x.at, decision: x.decision })),
+      noVersions: !S.versions.length,
+      inInr: () => this.setState({ cur: 'inr' }), inUsd: () => this.setState({ cur: 'usd' }),
+      curInrStyle: pill(S.cur === 'inr'), curUsdStyle: pill(S.cur === 'usd'),
+      listEmpty: !listedV, listShown: !!listedV, listRows,
+      listed: listedV ? { n: listedV.n, approver: listedV.approver, decidedAt: listedV.decidedAt, util: listedV.inputs.util,
+        mix: WL.filter((n) => listedV.inputs.on[n] && num(listedV.inputs.mix[n]) > 0).map((n) => n + ' ' + listedV.inputs.mix[n]).join(' · ') } : { n: '', approver: '', decidedAt: '', util: '', mix: '' }
+    };
+  }
+}
+</script>
+</body>
+</html>
