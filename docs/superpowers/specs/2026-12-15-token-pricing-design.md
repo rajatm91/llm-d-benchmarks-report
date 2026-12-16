@@ -16,12 +16,14 @@ can be traced to a run, a configuration file and a formula.
 A throwaway sample calculator already shows the formula working on the 10–11 Dec tiered runs:
 - page: https://claude.ai/artifact/S5zDP1XnWtiYd2Q6TBHvDP
 - canvas with run upload: https://claude.ai/artifact/M8WhJMj6JToQmKSK1ibWLw
-- portal prototype (current defaults, editable tier limits): https://claude.ai/artifact/Qi6221xwdgKoEPmQBTyWAT
+- portal prototype (current defaults, editable tier limits, sign-in, approval): https://claude.ai/artifact/Qi6221xwdgKoEPmQBTyWAT
+- price list design, approved by the owner on 2026-12-16: https://claude.ai/artifact/Ei5BecyANyn2oyLiFoKL9W,
+  with its sources in `docs/superpowers/designs/2026-12-16-price-list/`
 
 With the g4-standard-384 priced as 8 × g4-standard-48 at a ₹3,33,000 1-yr CUD each, 15% overhead, 50% utilization, the
 Standard tier at 3 s / 500 ms and a 50/20/15/15 multiturn/agentic/chat/heavy-tail mix (see "Average
 over the traffic mix"), the same formula gives ₹2.93 per 1M input, ₹11.70 per 1M output and ₹2.15 per 1M
-blended. (The first two pages above still show the earlier 1 s / 100 ms tier and 60/20/20 mix: ₹3.12, ₹12.47, ₹2.06.) This design turns that calculator into an internal pricing service, and adds the benchmarks that
+blended. (The first two pages above still show the earlier 1 s / 100 ms tier and 60/20/20 mix: ₹3.12, ₹12.47, ₹2.06. The price list design was drawn with those prices too.) This design turns that calculator into an internal pricing service, and adds the benchmarks that
 replace its assumed numbers with measured ones.
 
 ## Goals
@@ -30,6 +32,10 @@ replace its assumed numbers with measured ones.
   rate card per model: input,
   cached input and output prices per 1M tokens, plus a blended price for a stated traffic mix.
   Prices are in ₹, with US$ alongside.
+- A rate card is published only after a second person approves it. A preparer submits a version;
+  an approver who did not submit it approves or rejects it.
+- Consuming teams read a price list page, open without sign-in: one price per model, for input,
+  cached input and output per 1M tokens.
 - Every price carries its provenance: the run IDs, the knee stage per workload, every input value and
   the intermediate numbers (cost per hour, capacity, utilization).
 - Prices exist per SLO tier (Interactive, Standard, Agent, Batch), all scored from the same runs.
@@ -44,7 +50,8 @@ replace its assumed numbers with measured ones.
 ## Non-goals
 
 - Metering, billing, invoicing or quota enforcement. This produces prices; something else charges them.
-- A portal for consuming teams. The service's calculator page is for the platform team only.
+- A self-service portal for consuming teams. They get the read-only price list and nothing else: no
+  cost estimator, usage view or API keys. The calculator page is for the platform team only.
 - Market or competitor pricing. Bedrock, Vertex and Sarvam prices are context only.
 - Prices for setups other than the one being sold. Direct and EPP-only runs can be priced for
   comparison, but only tiered CPU KV + EPP is published for Gemma 4 31B.
@@ -260,7 +267,7 @@ pricing/                       # module 3: the pricing service
     fit.py                     #   w/c least-squares fit
     store.py                   #   SQLite schema, migrations, queries
     api.py                     #   FastAPI app and auth
-    static/                    #   calculator page
+    static/                    #   price list and calculator pages
   tests/
   Dockerfile
   deploy/                      #   Kubernetes manifests
@@ -272,8 +279,9 @@ Switching `build_report_data.py` over to `runs.py` is out of scope for v1 (my ca
 
 ## The service
 
-**Users.** The platform team uploads runs, computes and publishes rate cards. Billing and chargeback
-systems read published rate cards later. No other team uses it in v1.
+**Users.** The platform team uploads runs, computes rate cards and submits them; an approver on the
+team signs them off. Consuming teams read the price list. Billing and chargeback systems read
+published rate cards later.
 
 **Storage (SQLite, one file on the volume).**
 
@@ -282,10 +290,12 @@ systems read published rate cards later. No other team uses it in v1.
   upload time, and an `excluded` flag with a reason. The flag replaces the hand-kept `ABORTED` set.
 - `stages`: one row per stage of a run, with the `stages.json` fields plus completed requests/s.
 - `weight_fits`: each fit of `w` and `c`: `α, β, γ`, `w`, `c`, residuals, the run IDs used, time.
-- `rate_cards`: each published card. Model, version (1, 2, 3 … per model), every input, the full
+- `rate_cards`: each submitted card. Model, version (1, 2, 3 … per model), every input, the full
   result (the JSON the design describes: prices per tier, unrounded and published, knees, run IDs,
-  intermediate numbers, recovery), publisher, time. Rows are insert-only: the service has no update or
-  delete for them.
+  intermediate numbers, recovery), submitter, time and note, and the approval: status (`pending`,
+  `approved` or `rejected`), approver, decision time and comment. The service has no delete, and the
+  only update is the one decision that moves a `pending` row to `approved` or `rejected`. Inputs and
+  result never change.
 
 Uploaded raw files are not kept after parsing (my call): the database holds every number the price
 uses, and the original runs stay in GCS where the pipeline wrote them.
@@ -299,24 +309,74 @@ uses, and the original runs stay in GCS where the pipeline wrote them.
 | `PATCH /runs/{id}` | platform | Set or clear `excluded` with a reason. |
 | `POST /fits` | platform | Fit `w`, `c` over chosen shape-grid and prefix-hit runs; store the result. |
 | `POST /quotes` | platform | Compute a rate card from inputs and chosen runs. Nothing is stored. |
-| `POST /rate-cards` | platform | Same inputs; compute and store as the next version for that model. |
-| `GET /rate-cards/{model}/current` | anyone in cluster | Latest published version. |
-| `GET /rate-cards/{model}/{version}`, `GET /rate-cards` | anyone in cluster | A given version; the list. |
+| `POST /rate-cards` | platform | Same inputs plus a note for the approver; compute and store as the next version for that model, status `pending`. |
+| `POST /rate-cards/{model}/{version}/decision` | approver | Approve or reject, with a comment. 403 for the version's submitter, 409 if it is already decided. |
+| `GET /rate-cards/{model}/current` | anyone | Latest approved version. |
+| `GET /rate-cards/{model}/{version}`, `GET /rate-cards` | anyone | A given version with its status; the list. |
+| `GET /price-list` | anyone | Per model with an approved version: name, model ID, context length and the listed prices. |
+| `GET /me` | signed in | The caller's email and role, so the calculator page can show or hide the approval controls. |
 
-The inputs of a quote or rate card are the fields the old `pricing.yaml` had: model, profile, setup,
+"Platform" means a preparer or an approver.
+
+**Approval (added 2026-12-16, from the portal prototype).** A card is *published* once it is
+approved: a "published rate card" in this document is an approved one. ("Published prices" still
+means the prices rounded up to the paisa, on any card.) A preparer or an approver can
+submit a version, but nobody decides their own submission. A model has at most one `pending`
+version: a submit while one is waiting returns 409 (my call). A rejected version stays in the list
+with its comment and is never listed. `current` and the price list move to a new version only when
+it is approved, so teams keep seeing the previous approved prices while a new version waits.
+
+The inputs of a quote or rate card are the fields the old `pricing.yaml` had: model, the model's
+display name and context length (shown on the price list), profile, setup,
 `cud_unit`, `cud_inr_per_unit_year` (333000), `units` (8), `overhead_pct`, `utilization_pct`, mix,
 weights (fixed values or a fit ID), tiers (each with on/off and its TTFT and TPOT limits), `fx_inr_per_usd`, plus the run IDs. A published card
 stores them all, so it can be recomputed and checked.
 
-**Calculator page.** `GET /` serves the redesigned calculator, reading runs from the API instead of
-a local upload, with a "Publish" button that calls `POST /rate-cards`. It also renders any published
-card as the Markdown-style table and working steps.
+**Price list page (added 2026-12-16).** `GET /` serves the price list, open without sign-in. It
+follows the approved design in `docs/superpowers/designs/2026-12-16-price-list/` and reads
+`GET /price-list`.
 
-**Auth.** Platform endpoints need a bearer token read from a Kubernetes Secret. Read endpoints are
-open, and the Service is ClusterIP, so only callers inside the cluster reach it (my call).
+- One price per model: input, cached input and output, in ₹ per 1M tokens. No tiers, blended price,
+  US$, estimator or filters (the owner's call: keep it simple). The price shown is the **Standard**
+  tier of the model's latest approved card (my call; the design was drawn with Standard prices). A
+  card must price Standard to be submitted. The other tiers stay on the rate card and in the API.
+- A dark header with the product name "Token Factory", a "Platform team sign-in" link to the
+  calculator, the headline, and the lowest input price on the list ("From ₹X per 1M input tokens";
+  with several models, "N models · from").
+- One model is shown as a card (`Main.dc.html`): name, model ID, context length, an "Available" tag
+  and the three prices, with the cached discount under the cached price ("90% off input", which is
+  `1 − c`). Two or more models are shown as a table (`Many.dc.html`): model, context, input, cached
+  input, output.
+- Three fixed notes under the prices: what cached input is, commitments as a minimum monthly charge,
+  and that new models are listed once benchmarked and approved.
+- With no approved card yet, the page says so and shows no prices.
+
+The design files are canvas sources, not production pages. Their "Example" rows and made-up prices
+are not shipped: the page lists only what `GET /price-list` returns.
+
+**Calculator page.** `GET /calculator` serves the calculator, behind sign-in. It follows the portal
+prototype: three numbered input blocks (benchmark runs, cost and demand, service tiers and token
+weights), a "Recalculate" button, the rate card per tier with blended and US$ prices, the working
+steps, and the recovery chart. Runs come from the API, not a local upload. Below the rate card is
+the approval block:
+
+- "Submit vN for approval" with a note, which calls `POST /rate-cards`. It is enabled only when the
+  result on screen was computed from the current inputs.
+- For an approver, the pending version with its submitter, blended price and note, a comment field,
+  and "Approve and list" and "Reject". The submitter sees the pending version without those buttons.
+- A table of the model's versions: status, blended price, who submitted and when, and the decision.
+
+**Auth (changed 2026-12-16).** The design has company SSO sign-in and two roles, Preparer and
+Approver. The service does not handle logins or store passwords (my call): it runs behind the
+company's SSO proxy, which passes the signed-in email with each request. Roles come from two email
+lists in the service's config. A signed-in email on neither list gets 403 on platform endpoints. The
+prototype's email and password form is not built (my call). The proxy lets `GET /`,
+`GET /price-list` and the `GET /rate-cards` endpoints through without sign-in. A bearer token from
+a Kubernetes Secret remains for scripted run uploads, and is accepted on `POST /runs` only (my call).
 
 **Deploy.** One container, one replica, `Recreate` strategy, a ReadWriteOnce PersistentVolumeClaim
-for the database, in the same GKE cluster as llm-d. SQLite runs in WAL mode.
+for the database, in the same GKE cluster as llm-d. SQLite runs in WAL mode. The Service stays
+ClusterIP; the SSO proxy is the only route in from outside the cluster.
 
 ## Tests
 
@@ -332,9 +392,15 @@ for the database, in the same GKE cluster as llm-d. SQLite runs in WAL mode.
   shares that don't add up to 100 are normalised, and the output says so.
 - **Runs:** parsing the real 10–11 Dec tiered folders gives the same rows as `build_report_data.py`.
   A re-upload adds nothing.
-- **Service:** upload → quote → publish → `current` round trip on a temp database gives the formula
-  test's prices. A second publish makes version 2 and leaves version 1 unchanged. Platform endpoints
-  without the token return 401.
+- **Service:** upload → quote → submit → approve → `current` round trip on a temp database gives the
+  formula test's prices. A second submit and approve makes version 2 and leaves version 1 unchanged.
+  Platform endpoints without a signed-in platform email return 401 or 403.
+- **Approval:** a pending or rejected version is not in `current` or the price list. The submitter
+  approving their own version gets 403, a preparer deciding gets 403, a second decision gets 409, and
+  a submit while a version is pending gets 409.
+- **Price list:** `GET /price-list` returns the Standard published prices of each model's latest
+  approved card. `GET /` is served without sign-in and shows them; with no approved card it shows
+  the empty state.
 
 ## Left to the builder
 
@@ -346,7 +412,10 @@ for the database, in the same GKE cluster as llm-d. SQLite runs in WAL mode.
 - How `runs.py` finds setup, arm, day and workload in an upload: from the folder path, as
   `build_report_data.py` does, or from `config.yaml`.
 - Whether `llm-d-benchmark-reports/` (scripts and results) is committed, or only the scripts.
-- The layout of the rate-card view on the calculator page.
+- Which SSO proxy fronts the service (IAP or oauth2-proxy), and how the service checks that a request
+  really came through it (a signed header, or a NetworkPolicy that admits only the proxy). Without
+  that check any pod in the cluster could forge an approver's email.
+- Where the two role lists live (a ConfigMap is enough for v1).
 - Database backup: a volume snapshot schedule, or a periodic `sqlite3` backup copied to GCS.
 - Schema migrations: a numbered SQL file list applied at start-up is enough for v1.
 
