@@ -80,7 +80,8 @@ Cons:
 - Autoscaling and metrics are per pool, so per-workload views need label-based
   breakdowns.
 - No queueing or priority between workloads without flow control (Option C).
-- The EPP is a single point of failure for both workloads.
+- Both workloads depend on the same EPP deployment, so an EPP fault or bad
+  config change affects both.
 
 Fits when: no controls are wanted on the gateway, callers are trusted, and
 workloads do not need to preempt each other.
