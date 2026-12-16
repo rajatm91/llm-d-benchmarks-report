@@ -45,6 +45,7 @@ The cluster needs a few things in place first (GPU nodes, a Gateway, the Inferen
 | [Air-gapped deploys](docs/air-gapped.md) | When the cluster has no internet access. `bundle.sh`, image mirroring, `install-lws.sh`. |
 | [Operations](docs/operations.md) | Validating, deploying, verifying, day-2 changes, Jenkins, troubleshooting. |
 | [Fine-tuning](docs/fine-tuning.md) | After the first deploy of a new model or accelerator. Router calibration and prefix-cache sizing. |
+| [Token pricing portal](docs/pricing-portal/README.md) | To see how a price per 1M tokens is worked out. A clickable prototype of the calculator, price list and approval, with sample data. |
 
 ## Commands
 
