@@ -1,6 +1,6 @@
 # Saturation probe for the general-purpose workloads (inference-perf v0.7.1): gp-chat.yaml traffic, but
-# inference-perf picks the load stages itself. Run once on arm E to choose the fixed stages for the real
-# comparison; never compare arms with it (each run picks different rates).
+# inference-perf picks the load stages itself. Run once per deployment, before the other jobs; never
+# compare strategies with it (each run picks different rates).
 #
 # How the sweep works (inference-perf load_generator.py):
 #   1. Probe: sends num_requests (2,000) in 5 s, then for up to timeout (60 s) samples every 0.5 s how fast
@@ -11,15 +11,13 @@
 #   of short samples runs high; if the top three stages all collapse, the probe overshot (harmless).
 #
 # Then:
-#   1. Per stage, find goodput: requests with TTFT <= 1000 ms and TPOT <= 100 ms.
-#   2. Take the last stage with goodput >= 95%. Write fixed stages that cover 0.2 req/s to about two
-#      steps past it (e.g. break at 12 -> 0.2, 2, 4, 8, 10, 12, 14, 16) into gp-chat.yaml,
-#      gp-shared-prefix.yaml and gp-heavy-tail.yaml (heavy-tail: scale down, prefill-heavy), and update
-#      their total_count (random: >= the largest stage's rate x duration) / num_prompts_per_group
-#      (shared-prefix: >= sum of rate x duration).
+#   1. Per stage, find goodput: requests that meet the tier's latency limits (Standard: TTFT <= 3 s,
+#      TPOT <= 500 ms).
+#   2. Take the last stage with goodput >= 95%. Its rate is BENCH_CHAT_RATE, its mean request latency
+#      BENCH_CHAT_E2E: pipeline/run-benchmarks.sh sizes every other job from them.
 #
 # Sizes written as ${{ ... }} are rules: pipeline/run-benchmarks.sh fills them in from the profile
-#   (context length, KV cache, CPU tier, pods, prefill speed). See pipeline/docs/benchmarking.md.
+#   (context length, KV cache, CPU tier, pods) and from BENCH_CHAT_RATE. See pipeline/docs/benchmarking.md.
 # By hand: fill in every <...> and every ${{ ... }}, then:
 #   kubectl apply -n <namespace> -f benchmarks/generic/gp-chat-sweep.yaml
 #   kubectl logs -n <namespace> -f job/gp-chat-sweep -c inference-perf
@@ -111,6 +109,8 @@ spec:
   template:
     spec:
       restartPolicy: Never
+      securityContext:                        # all requests go to one address: the default 28k local ports run out
+        sysctls: [{name: net.ipv4.ip_local_port_range, value: "1024 65535"}]   # (OSError 99) at high rates or when requests pile up
       serviceAccountName: llm-d-modelserver   # SERVICE_ACCOUNT from pipeline/envs/<env>.env (needs GCS read + write)
       initContainers:
         - name: fetch-tokenizer               # tokenizer/config files only, no weights
@@ -128,6 +128,7 @@ spec:
           env:
             - {name: HF_HUB_OFFLINE, value: "1"}
             - {name: TRANSFORMERS_OFFLINE, value: "1"}
+            - {name: COLUMNS, value: "250"}   # wide report tables in the log: at the default 80 the numbers are cut to "12…"
           resources:
             requests: {cpu: "8", memory: 32Gi}
           volumeMounts:

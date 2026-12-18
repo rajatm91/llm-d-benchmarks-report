@@ -22,7 +22,7 @@
 #   Restart the vLLM pods (or POST /reset_prefix_cache on each) between arms: a warm cache flatters the next arm.
 #
 # Sizes written as ${{ ... }} are rules: pipeline/run-benchmarks.sh fills them in from the profile
-#   (context length, KV cache, CPU tier, pods, prefill speed). See pipeline/docs/benchmarking.md.
+#   (context length, KV cache, CPU tier, pods) and from BENCH_CHAT_RATE. See pipeline/docs/benchmarking.md.
 # By hand: fill in every <...> and every ${{ ... }}, then:
 #   kubectl apply -n <namespace> -f benchmarks/generic/gp-shared-prefix.yaml
 #   kubectl logs -n <namespace> -f job/gp-shared-prefix -c inference-perf
@@ -73,8 +73,8 @@ data:
     load:
       type: poisson
       stages: ${{ rate_stages(shared_prefix_len + 300, 300, cached=0.5) }}
-      num_workers: 16
-      worker_max_concurrency: ${{ max(64, ceil(max_stage_requests / 96)) }}   # 16 workers hold >= 30 s of the top rate in flight
+      num_workers: 8
+      worker_max_concurrency: ${{ max(64, ceil(max_stage_requests / 48)) }}   # 8 workers hold >= 30 s of the top rate in flight
       request_timeout: 840            # gateway timeoutSec 900 - 60
       base_seed: 42
 
@@ -111,6 +111,8 @@ spec:
   template:
     spec:
       restartPolicy: Never
+      securityContext:                        # all requests go to one address: the default 28k local ports run out
+        sysctls: [{name: net.ipv4.ip_local_port_range, value: "1024 65535"}]   # (OSError 99) at high rates or when requests pile up
       serviceAccountName: llm-d-modelserver   # SERVICE_ACCOUNT from pipeline/envs/<env>.env (needs GCS read + write)
       initContainers:
         - name: fetch-tokenizer               # tokenizer/config files only, no weights
@@ -128,8 +130,9 @@ spec:
           env:
             - {name: HF_HUB_OFFLINE, value: "1"}
             - {name: TRANSFORMERS_OFFLINE, value: "1"}
+            - {name: COLUMNS, value: "250"}   # wide report tables in the log: at the default 80 the numbers are cut to "12…"
           resources:
-            requests: {cpu: "16", memory: 32Gi}   # 16 workers
+            requests: {cpu: "8", memory: 32Gi}
           volumeMounts:
             - {name: config, mountPath: /config}
             - {name: data, mountPath: /data}

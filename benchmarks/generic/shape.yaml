@@ -17,13 +17,13 @@
 #
 # Load: 0.2 req/s, then 0.5 to 1.4 times the rate the capacity model predicts for this cell. Stages are
 #   300 s when the output is 1,024 tokens or more. If stage 1 already misses the SLO or the last stage
-#   still meets it, rerun the cell with BENCH_RATE_SCALE.
+#   still meets it, rerun the cell with another BENCH_CHAT_RATE.
 #
 # Record per run: draft acceptance from vLLM's spec-decode counters (accepted / draft tokens; check the
 #   names on /metrics), next to the acceptance of gp-multiturn and agentic-replay.
 #
 # Sizes written as ${{ ... }} are rules: pipeline/run-benchmarks.sh fills them in from the profile
-#   (context length, KV cache, CPU tier, pods, prefill speed). See pipeline/docs/benchmarking.md.
+#   (context length, KV cache, CPU tier, pods) and from BENCH_CHAT_RATE. See pipeline/docs/benchmarking.md.
 # By hand: fill in every <...> and every ${{ ... }}, then:
 #   kubectl apply -n <namespace> -f benchmarks/generic/<JOB>.yaml
 #   kubectl logs -n <namespace> -f job/<JOB> -c inference-perf
@@ -71,8 +71,8 @@ data:
     load:
       type: poisson
       stages: ${{ rate_stages(input, output, duration=stage_duration) }}
-      num_workers: 16
-      worker_max_concurrency: ${{ max(100, ceil(max_stage_requests / 96)) }}     # 16 workers hold >= 30 s of the top rate in flight
+      num_workers: 8
+      worker_max_concurrency: ${{ max(100, ceil(max_stage_requests / 48)) }}     # 8 workers hold >= 30 s of the top rate in flight
       request_timeout: 840            # gateway timeoutSec 900 - 60
       base_seed: ${{ seed }}
 
@@ -118,6 +118,8 @@ spec:
   template:
     spec:
       restartPolicy: Never
+      securityContext:                        # all requests go to one address: the default 28k local ports run out
+        sysctls: [{name: net.ipv4.ip_local_port_range, value: "1024 65535"}]   # (OSError 99) at high rates or when requests pile up
       serviceAccountName: llm-d-modelserver   # SERVICE_ACCOUNT from pipeline/envs/<env>.env (needs GCS read + write)
       initContainers:
         - name: fetch-tokenizer               # tokenizer/config files only, no weights
@@ -135,8 +137,9 @@ spec:
           env:
             - {name: HF_HUB_OFFLINE, value: "1"}
             - {name: TRANSFORMERS_OFFLINE, value: "1"}
+            - {name: COLUMNS, value: "250"}   # wide report tables in the log: at the default 80 the numbers are cut to "12…"
           resources:
-            requests: {cpu: "16", memory: 32Gi}   # 16 workers
+            requests: {cpu: "8", memory: 32Gi}
           volumeMounts:
             - {name: config, mountPath: /config}
             - {name: data, mountPath: /data}

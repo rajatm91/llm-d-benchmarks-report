@@ -363,6 +363,33 @@ For a deployment like Qwen tiered (8 pods, about 12 minutes per redeploy):
 - Not built: `--set compare` honouring `BENCH_REPEATS`; a fallback to the hbm prefix-hit runs for repeats when
   there is no CPU tier; ending a job whose pod never starts before `BENCH_JOB_TIMEOUT`.
 
+## Changed after the first cluster run (2026-12-18): measured rate replaces the capacity model
+
+The "Capacity model" section above, and what the "Inputs" and "Runner changes" sections say about it, are no
+longer what is built. `pipeline/docs/benchmarking.md` describes the current behaviour.
+
+What the first run on Qwen3.6-35B-A3B showed: the model placed the `gp-chat` stages at 93 to 261 req/s. Its
+rate was the prefill limit (8 pods x 35,000 tokens/s / 1,500 input tokens = 187 req/s), which assumes every
+GPU prefills at peak while it also decodes. The decode figure came from an idle probe (4.03 ms/token) times an
+assumed 1.8. The load generator ran out of local ports. The rates still had to be scaled by hand.
+
+Decided with the owner: stop predicting.
+
+- One measured number per deployment, `BENCH_CHAT_RATE`: the `gp-chat` rate at the knee, read from the
+  `gp-chat-sweep` report. `BENCH_CHAT_E2E` (default 6 s) is the request latency at that rate.
+- Every job's load is that rate scaled by request cost: `uncached input + 0.1 x cached input + 4 x output`,
+  the price list's current weights. The stage ladders are unchanged.
+- Removed: the decode probe, `BENCH_TPOT`, `BENCH_TPOT_FACTOR`, `BENCH_RATE_SCALE`, `BENCH_CAPACITY_FILE`,
+  `capacity.json` and `--recalc`, and the inputs `--max-num-seqs` and `peakPrefillThroughput`.
+- A comparison run uses the priced deployment's `BENCH_CHAT_RATE`.
+- Token sizes (shape grid, prefix groups, long-input workloads) still come from the profile, as designed.
+
+Known cost: the weights 4 and 0.1 are assumptions, so the scaled rate is rough for jobs unlike `gp-chat`
+(long-input shape cells most of all). No memory limit is modelled.
+
+Also changed the same day: every workload uses 8 workers and 8 CPUs, as the hand-written files do, and the
+load-generator pod's local port range is widened to 1024-65535.
+
 ## Left to the builder
 
 - The exact `ctx_in`, `new_in` and `think` values for multi-turn, agentic and voicebot (estimates from

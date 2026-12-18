@@ -118,7 +118,8 @@ Proxy variables (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` and lowercase forms) ar
 
 ### Benchmarks (`run-benchmarks.sh`)
 
-`BENCH_BUCKET` and `INFERENCE_PERF_IMAGE` are required; the other `BENCH_*` settings have defaults. All of
+`BENCH_BUCKET` and `INFERENCE_PERF_IMAGE` are required, and `BENCH_CHAT_RATE` once you have measured it with
+the `gp-chat-sweep` job; the other `BENCH_*` settings have defaults. All of
 them, with their meaning, are in [Benchmarking](benchmarking.md#settings).
 
 ## 4. Profile fields
