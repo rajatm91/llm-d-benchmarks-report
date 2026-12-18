@@ -116,6 +116,11 @@ The file's values win over the shell. Only the names below are allowed: a typo (
 
 Proxy variables (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` and lowercase forms) are also allowed in env files.
 
+### Benchmarks (`run-benchmarks.sh`)
+
+`BENCH_BUCKET` and `INFERENCE_PERF_IMAGE` are required; the other `BENCH_*` settings have defaults. All of
+them, with their meaning, are in [Benchmarking](benchmarking.md#settings).
+
 ## 4. Profile fields
 
 A profile is one YAML file per model deployment. Unknown keys stop the render. The full schema, with defaults:

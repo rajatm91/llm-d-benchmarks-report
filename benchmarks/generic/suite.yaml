@@ -33,6 +33,11 @@ sets:
 # The others send prompts nothing else sends and run back to back.
 cold: [gp-multiturn, gp-shared-prefix, agentic-replay, voicebot-replay, prefix-hit]
 
+# Jobs with fixed lengths that a short context cannot hold: left out below this --max-model-len.
+min_context:
+  voicebot-replay: 32768      # 13,500-token system prompt plus the call history
+  prefix-hit: 8192            # 4,000 in + 256 out
+
 # What sets the price, run BENCH_REPEATS times (default 3) in a pricing run: w from the fit cells,
 # c from the 0% and CPU-tier prefix-hit runs. Everything else runs once.
 repeat:

@@ -352,6 +352,17 @@ For a deployment like Qwen tiered (8 pods, about 12 minutes per redeploy):
 - Not tested here: a real run on a cluster. The first run on Qwen is the acceptance test; compare its
   knees with the formula and adjust the ladder fractions if they sit at an edge.
 
+## Changes made while building (2026-12-18)
+
+- A dry run never writes the shared `capacity.json`; it uses `capacity.dry-run.json` in its run folder.
+- `BENCH_CAPACITY_FILE` is used as it is, with no comparison against the profile's inputs.
+- A shape cell must leave 64 tokens of the context free; an exact fit is dropped.
+- `suite.yaml` has `min_context`: `voicebot-replay` needs 32,768, `prefix-hit` 8,192. Below that they are left out.
+- A rerun with `BENCH_RATE_SCALE` other than 1 gets `-x<scale>` in its file names and done marker.
+- The decode probe refuses HTTP errors and values outside 0.002 to 1 s per token.
+- Not built: `--set compare` honouring `BENCH_REPEATS`; a fallback to the hbm prefix-hit runs for repeats when
+  there is no CPU tier; ending a job whose pod never starts before `BENCH_JOB_TIMEOUT`.
+
 ## Left to the builder
 
 - The exact `ctx_in`, `new_in` and `think` values for multi-turn, agentic and voicebot (estimates from

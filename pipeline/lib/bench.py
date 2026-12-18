@@ -12,6 +12,7 @@ import ast, json, math, os, re, sys, zlib
 from fractions import Fraction
 
 REQUEST_TOKENS = 4256          # prefix-hit request: 4,000 in + 256 out = the cache one request displaces
+MARGIN = 64                    # tokens kept free in a shape cell: BOS and re-tokenisation drift
 RATE_LADDER = (0.5, 0.7, 0.85, 1.0, 1.15, 1.4)
 USER_LADDER = (0.1, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5)
 SESSION_LADDER = (0.25, 0.5, 0.75, 1.0, 1.25)
@@ -122,7 +123,7 @@ def shape_cells(cap, pairs):
     cells = []
     for frac, out in pairs:
         i = int(cap["ctx"] * Fraction(str(frac)))
-        if i < 16 or i + int(out) > cap["ctx"]:
+        if i < 16 or i + int(out) + MARGIN > cap["ctx"]:
             print(f"bench: shape cell {frac} x {out} does not fit a context of {cap['ctx']}: skipped", file=sys.stderr)
             continue
         cells.append((f"shape-{i}x{out}", i, int(out)))
@@ -139,7 +140,12 @@ def plan(cap, suite, files, set_name, repeats, named):
     shape = suite.get("shape", {})
     fit, check = shape_cells(cap, shape.get("fit", [])), shape_cells(cap, shape.get("check", []))
     cold = suite.get("cold", [])
-    usable = [f for f in files if f != "shape" and not (f.endswith("-cpu") and f.startswith("prefix-hit") and not cap["cpu_tokens"])]
+    need = suite.get("min_context", {})
+    small = [f for f in files if any(cap["ctx"] < n and (f == k or f.startswith(k + "-")) for k, n in need.items())]
+    if small:
+        print(f"bench: left out, the context of {cap['ctx']} is too short for them: {' '.join(small)}", file=sys.stderr)
+    usable = [f for f in files if f != "shape" and f not in small
+              and not (f.endswith("-cpu") and f.startswith("prefix-hit") and not cap["cpu_tokens"])]
 
     def is_cold(job):
         return int(job in cold or any(job.startswith(g + "-") for g in cold))
@@ -165,12 +171,12 @@ def plan(cap, suite, files, set_name, repeats, named):
             m = re.fullmatch(r"shape-(\d+)x(\d+)", n)
             if m and "shape" in files:
                 i, o = int(m[1]), int(m[2])
-                if i + o > cap["ctx"]:
+                if i + o + MARGIN > cap["ctx"]:
                     raise Refuse(f"{n}: {i} + {o} tokens do not fit the context of {cap['ctx']}")
                 jobs = [(n, "shape", i, o)]
             elif n in files and n != "shape":
                 if n not in usable:
-                    raise Refuse(f"{n} needs a CPU KV tier, and this deployment has none")
+                    raise Refuse(f"{n} cannot run here: it needs a CPU KV tier or a longer context (suite.yaml min_context)")
                 jobs = [(n, n, None, None)]
             else:
                 raise Refuse(f"no job '{n}': not a file of the folder, and not shape-<input>x<output>")
@@ -376,6 +382,10 @@ def self_check():
     # Review Focus 2: cells that do not fit the context are dropped
     tiny = derive(read_inputs(dict(qwen_env, B_CTX="2048")), 0.02)
     assert [c[0] for c in shape_cells(tiny, [["1/128", 128], ["3/4", 2048], ["3/4", 128]])] == ["shape-16x128", "shape-1536x128"]
+    c8k = derive(read_inputs(dict(qwen_env, B_CTX="8192")), 0.02)
+    assert "shape-6144x2048" not in [c[0] for c in shape_cells(c8k, suite["shape"]["fit"])]            # exact fit: no room for BOS
+    p8k = {r[0] for r in plan(c8k, dict(suite, min_context={"voicebot-replay": 32768, "prefix-hit": 8192}), files, "pricing", 1, [])}
+    assert "voicebot-replay" not in p8k and "prefix-hit-0-none" in p8k and "gp-chat" in p8k, p8k
     # missing inputs name the fix
     for var in ("B_CTX", "B_KV_TOKENS", "B_MAX_SEQS", "B_PREFILL_TPS"):
         try:

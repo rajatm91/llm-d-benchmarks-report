@@ -73,7 +73,7 @@ The stages are then placed around that prediction, so the knee falls inside them
 | Voice bot | 25, 45, 70, 110 and 160 calls (the business load), then 1.0 and 1.25 x the prediction if that is above 160 |
 
 The prediction is a model, not a measurement. If the first stage of a job already misses the limits, or the
-last one still meets them, rerun that job with `BENCH_RATE_SCALE` (for example `0.5` or `2`).
+last one still meets them, rerun that job with `BENCH_RATE_SCALE` (for example `0.5` or `2`). Such a rerun is kept apart: its files and marker end in `-x0.5`.
 
 Other sizes follow the same inputs:
 
@@ -83,7 +83,7 @@ Other sizes follow the same inputs:
 | Shape grid outputs | 128, 256, 512, 1,024, 1,536, 2,048 | same |
 | `gp-heavy-tail` input | max 27/32 of the context, mean 1/16, std 1/8 | 55,296 / 4,096 / 8,192 |
 | `agentic-replay` sessions kept | largest call <= 3/4 of the context | 49,152 |
-| `gp-shared-prefix` system prompts | 6,000 tokens each; next power of two above 1.5 x GPU KV tokens / 6,000 | 256 |
+| `gp-shared-prefix` system prompts | 6,000 tokens each (a quarter of the context if that is less); next power of two above 1.5 x GPU KV tokens / 6,000 | 256 |
 | `prefix-hit-*-hbm` prefixes | pods x power of two below GPU KV tokens / (8 x 4,256) | 128 |
 | `prefix-hit-*-cpu` prefixes | pods x power of two below (GPU KV tokens + CPU-tier tokens / 2) / 4,256 | 4,096 |
 
@@ -101,7 +101,8 @@ in `benchmarks/generic/suite.yaml`.
 
 The pricing set runs every job once. Then the jobs that set the price run again until each has three runs
 (`BENCH_REPEATS`): the twelve fit cells (`w`) and `prefix-hit-0-none`, `prefix-hit-50-cpu`, `prefix-hit-90-cpu`
-(`c`). Take the median of the three. Each repeat sends different prompts (its own seed) on the same stages.
+(`c`). Take the median of the three. Every repeat runs the same stages; a shape cell also gets its own seed per
+repeat, so it sends prompts no earlier run sent.
 
 A reset gives a job an empty prefix cache. Only the jobs that measure caching, or that a warm cache would
 flatter, get one: `gp-multiturn`, `gp-shared-prefix`, `agentic-replay`, `voicebot-replay` and the prefix-hit
@@ -129,7 +130,7 @@ BENCH_TPOT=0.02 ./run-benchmarks.sh -e dev profiles/qwen3.6-35b-a3b-tiered-g4-38
 
 It prints the job list and writes the filled-in job files to `.build/bench/<deployment>/<plan>/<date>/`. A dry
 run before the first real run keeps its guessed decode speed to itself (`capacity.dry-run.json` in that
-folder); after a real run, a dry run shows the stages of the measured capacity file.
+folder); after a real run, leave `BENCH_TPOT` out and a dry run shows the stages of the measured capacity file.
 
 ### Pricing run
 
@@ -217,6 +218,9 @@ machine that runs the script; without it the files stay local.
 
 ## Limits
 
+- A shape cell must leave 64 tokens of the context free, and `voicebot-replay` needs a context of 32,768
+  (`min_context` in `suite.yaml`); what does not fit is left out, with a line in the output.
+- A job whose pod never starts (image pull, no node) is only ended by `BENCH_JOB_TIMEOUT`.
 - P/D and wide-EP deployments are refused: their limits depend on the prefill and decode pools separately,
   and that sizing is not built.
 - The script runs the load and stores the results. Reading knees and fitting `w` and `c` is a separate step.

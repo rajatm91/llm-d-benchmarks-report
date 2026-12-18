@@ -88,6 +88,7 @@ CAP=${BENCH_CAPACITY_FILE:-$ROOT/.build/bench/$NAME/capacity.json}
 SUITE=; [[ ! -f $JOBS_DIR/suite.yaml ]] || SUITE=$OUT/suite.json
 mkdir -p "$OUT"
 export B_RATE_SCALE=${BENCH_RATE_SCALE:-1}
+SFX=; [[ $B_RATE_SCALE == 1 ]] || SFX=-x$B_RATE_SCALE     # in file names and done markers: a rerun at another scale is not "already done"
 
 endpoint() {
   [[ -z ${BENCH_ENDPOINT:-} ]] || { echo "$BENCH_ENDPOINT"; return; }
@@ -98,7 +99,7 @@ endpoint() {
   echo "http://$ip$([[ $PLAN != direct ]] || echo /direct)"
 }
 
-pods_exist() { kubectl get pod -n "$NAMESPACE" -l "llm-d.ai/deployment=$NAME" -o name | grep -q .; }
+pods_exist() { [[ -n $(kubectl get pod -n "$NAMESPACE" -l "llm-d.ai/deployment=$NAME" -o name) ]]; }
 
 # ---- sizing inputs (folders with a suite.yaml) ----
 # arg <name>: the number of --<name>=N (or "--<name>", "N") in modelserver.args
@@ -110,11 +111,11 @@ measure_tpot() {
   log "measuring decode speed on $ENDPOINT (set BENCH_TPOT to skip this)"
   out=$(kubectl run "tpot-$NAME" --rm -i --restart=Never -n "$NAMESPACE" --image="$SMOKE_IMAGE" --command -- sh -c "
     for n in 1 201 1 201 1 201; do
-      curl -sS -o /dev/null -m 300 -w \"tpot \$n %{time_total}\n\" '$ENDPOINT/v1/completions' -H 'Content-Type: application/json' \
+      curl -fsS -o /dev/null -m 300 -w \"tpot \$n %{time_total}\n\" '$ENDPOINT/v1/completions' -H 'Content-Type: application/json' \
         -d '{\"model\":\"$MODEL_NAME\",\"prompt\":\"Write a long story about a river.\",\"max_tokens\":'\$n',\"ignore_eos\":true}'
     done") || die "the decode-speed probe failed: set BENCH_TPOT yourself (seconds per output token at saturation)"
   t=$(tpot_from_probe <<<"$out")
-  awk -v t="$t" 'BEGIN { exit !(t > 0) }' || die "the decode-speed probe gave '$t' (probe output: $out): set BENCH_TPOT yourself"
+  awk -v t="$t" 'BEGIN { exit !(t >= 0.002 && t <= 1) }' || die "the decode-speed probe gave '$t' s/token, outside 0.002 to 1 (probe output: $out): set BENCH_TPOT yourself"
   B_TPOT=$(awk -v t="$t" -v f="${BENCH_TPOT_FACTOR:-1.8}" 'BEGIN { printf "%.5f", t * f }')
   B_TPOT_SOURCE="probe t=$t x ${BENCH_TPOT_FACTOR:-1.8}"
   log "decode: $t s/token idle, $B_TPOT at saturation"
@@ -182,7 +183,7 @@ fi
 
 # render <job> <template> <repeat> <vars>: rules, then every <...> -> $OUT/<job>.r<repeat>.yaml
 render() {
-  local j=$1 out=$OUT/$1.r$3.yaml left
+  local j=$1 out=$OUT/$1.r$3$SFX.yaml left
   { if [[ -n $SUITE ]]; then python3 lib/bench.py render --capacity "$CAP" --job "$2.yaml" --repeat "$3" --vars "$4" < "$JOBS_DIR/$2.yaml"
     else cat "$JOBS_DIR/$2.yaml"; fi; } > "$out.tmp" || die "$j: could not fill in $JOBS_DIR/$2.yaml"
   sed -E \
@@ -220,7 +221,7 @@ reset() {
 run_job() {
   local j=$1 t0=$SECONDS st=
   kubectl delete job "$j" -n "$NAMESPACE" --ignore-not-found --wait >&2
-  kubectl apply -n "$NAMESPACE" -f "$2" >&2
+  kubectl apply -n "$NAMESPACE" -f "$2" >&2 || { echo failed; return; }   # no errexit inside $(run_job): without this, a refused job is polled until the timeout
   while :; do
     st=$(kubectl get job "$j" -n "$NAMESPACE" -o jsonpath='{range .status.conditions[?(@.status=="True")]}{.type}{" "}{end}' 2>/dev/null || true)
     case " $st " in *" Complete "*) st=done; break ;; *" Failed "*) st=failed; break ;; esac
@@ -254,19 +255,20 @@ if [[ -n $DRY ]]; then
 fi
 
 pods_exist || { ./deploy.sh "$PROFILE"; FRESH=1; }
+[[ -n $SUITE ]] || FRESH=1                # no suite.yaml: the first job runs on the deployment as it is
 bad=0
 for r in "${RUNS[@]}"; do
   IFS=$'\t' read -r j tpl rep cold vars <<<"$r"
-  [[ ! -f $OUT/$j.r$rep.done ]] || { log "$j (run $rep): already done on $RUN_DATE, skipped"; continue; }
+  [[ ! -f $OUT/$j.r$rep$SFX.done ]] || { log "$j (run $rep): already done on $RUN_DATE, skipped"; continue; }
   if [[ -z $FRESH && $RESET != none && ( $cold == 1 || $RESET == always ) ]]; then reset; fi
   ENDPOINT=$(endpoint)                    # the Gateway keeps its address, but read it again to be sure
   render "$j" "$tpl" "$rep" "$vars"
   log "$j (run $rep): started"
-  t0=$SECONDS; st=$(run_job "$j" "$OUT/$j.r$rep.yaml" "$OUT/$j.r$rep.log"); FRESH=
-  printf '%s\t%s\t%s\t%s\t%ss\n' "$(date +%FT%T)" "$j" "r$rep" "$st" "$((SECONDS - t0))" >> "$OUT/summary.tsv"
-  [[ $st == done ]] && touch "$OUT/$j.r$rep.done" || bad=$((bad + 1))
-  record "$OUT/$j.r$rep.yaml" "$OUT/$j.r$rep.log" $([[ -z $SUITE ]] || echo "$CAP")
-  log "$j (run $rep): $st after $((SECONDS - t0))s (log: $OUT/$j.r$rep.log)"
+  t0=$SECONDS; st=$(run_job "$j" "$OUT/$j.r$rep$SFX.yaml" "$OUT/$j.r$rep$SFX.log"); FRESH=
+  printf '%s\t%s\t%s\t%s\t%ss\n' "$(date +%FT%T)" "$j" "r$rep$SFX" "$st" "$((SECONDS - t0))" >> "$OUT/summary.tsv"
+  [[ $st == done ]] && touch "$OUT/$j.r$rep$SFX.done" || bad=$((bad + 1))
+  record "$OUT/$j.r$rep$SFX.yaml" "$OUT/$j.r$rep$SFX.log" $([[ -z $SUITE ]] || echo "$CAP")
+  log "$j (run $rep): $st after $((SECONDS - t0))s (log: $OUT/$j.r$rep$SFX.log)"
 done
 log "finished: $OUT/summary.tsv"
 column -t "$OUT/summary.tsv" >&2
