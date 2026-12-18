@@ -112,7 +112,7 @@ data:
         path: /results/voicebot-replay-{timestamp}
       google_cloud_storage:
         bucket_name: <bucket>
-        path: <folder>/epp/<deployment-name>/replay-voicebot/{timestamp}
+        path: <folder>/<arm>/<deployment-name>/voicebot-replay/{timestamp}   # <arm>: t1-e for the tiered pricing run
 ---
 apiVersion: batch/v1
 kind: Job

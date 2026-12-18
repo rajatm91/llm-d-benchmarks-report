@@ -1,5 +1,7 @@
 # Benchmark Suite Implementation Plan
 
+> **Superseded, never built.** Replaced by `2026-12-18-generic-benchmark-loads.md`.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** `benchmarks/generate.sh` turns a pipeline profile into capacity-sized inference-perf v0.7.1 ConfigMap+Job files, and `benchmarks/run.sh` runs them back to back against running deployments, with results in GCS.

@@ -33,6 +33,7 @@
 #     .cache/crds/                     InferencePool CRDs (+ llm-d-router.yaml with ROUTER_CRDS=1)
 #     .cache/charts/lws-<v>/           LeaderWorkerSet chart + CRDs (LWS_CHART=1)
 #     .cache/images.lock               "<image> <digest>" for every image the profiles use
+#     benchmarks/                      the inference-perf workload files (../benchmarks), next to deploy.sh
 #   images-to-mirror.tsv                "<repo>@<digest> <tab> <target in your registry> <tab> <original>" per image:
 #                                       copy each image from the first column to the second with your own tooling
 # Model weights are not handled here: the garuda repo stores them in gs://models_registry.
@@ -157,6 +158,10 @@ log "mirror list: $OUT/images-to-mirror.tsv ($(($(wc -l < "$OUT/images-to-mirror
 
 # ---- 4. pack --------------------------------------------------------------------------------
 TAR=$OUT/llm-d-bundle-${LLMD_REF:0:7}-$(date +%Y%m%d).tar.gz
+# ../benchmarks sits outside this directory: add it at the top of the tarball (not in the sources tarball,
+# which is unpacked into pipeline/ of a checkout that already has it). The inference-perf image is not in
+# the lock: mirror it yourself.
+BENCH=(); [[ ! -d ../benchmarks ]] || BENCH=(-C "$ROOT/.." benchmarks)
 log "packing $TAR"
-pack "$TAR"
+pack "$TAR" ${BENCH[@]+"${BENCH[@]}"}
 log "done: $TAR ($(du -h "$TAR" | cut -f1)); copy the images per $OUT/images-to-mirror.tsv"

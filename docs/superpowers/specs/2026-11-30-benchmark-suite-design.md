@@ -1,6 +1,6 @@
 # Benchmark suite generator — design
 
-Date: 2026-11-30 · Status: approved
+Date: 2026-11-30 · Status: superseded, never built. Replaced by `2026-12-18-generic-benchmark-loads-design.md`
 
 ## Intent
 

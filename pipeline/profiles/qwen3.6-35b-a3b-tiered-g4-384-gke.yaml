@@ -24,7 +24,7 @@ modelserver:
   tensorParallel: 1                       # whole model on one 96 GB GPU (BF16 ~72 GB)
   replicas: 8                             # 1 node x 8 GPUs / tensorParallel 1
   args:
-    - --max-model-len=32768               # longest prompt + reply accepted (the model's native limit is 262,144)
+    - --max-model-len=65536               # longest prompt + reply accepted (the model's native limit is 262,144)
     - --enable-prefix-caching             # vLLM's default; pinned because the EPP's prefix routing depends on it.
                                           # The recipe calls prefix caching on the linear-attention layers experimental.
     - --enable-prompt-tokens-details      # usage.prompt_tokens_details.cached_tokens per request (prefix hits)
@@ -43,11 +43,10 @@ modelserver:
                                           # the OffloadingConnector would turn the hybrid manager off and vLLM
                                           # would fail to start (llm-d docs/architecture/kv-management/kv-offloader.md)
   kvCache:                               # sizes the router's GPU + CPU prefix index (docs/fine-tuning.md)
-    # ESTIMATES, not measured on this hardware. bytesPerToken from the recipe's reload figure (~176 MB for
-    # 5,440 tokens); gpuTokens assumes ~15 GiB of KV at that size. Replace with
-    # './deploy.sh profiles/qwen3.6-35b-a3b-tiered-g4-384-gke.yaml --kv-cache'.
-    gpuTokens: 500000
-    bytesPerToken: 32353
+    # Measured 2026-12-18 from the vLLM startup log
+    # ('./deploy.sh profiles/qwen3.6-35b-a3b-tiered-g4-384-gke.yaml --kv-cache'): about 27.8 GiB of KV per pod.
+    gpuTokens: 841183
+    bytesPerToken: 35511
   env:
     VLLM_USE_RUST_FRONTEND: "1"           # Rust API frontend, as in the recipe's serve command
 router:

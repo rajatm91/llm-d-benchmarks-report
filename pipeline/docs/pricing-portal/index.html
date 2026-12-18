@@ -349,7 +349,7 @@ const chip = (bg, fg) => 'font: 600 12px Inter, sans-serif; border-radius: 999px
 const today = () => new Date().toISOString().slice(0, 10);
 
 function price(v) {
-  const hr = num(v.units) * num(v.cud) / 8760 * (1 + num(v.oh) / 100);
+  const hr = num(v.units) * num(v.cud) * 12 / 8760 * (1 + num(v.oh) / 100);   // cud is ₹ per unit per month
   const u = Math.min(100, Math.max(1, num(v.util))) / 100, w = num(v.w), c = num(v.c);
   const use = WL.filter((n) => v.on[n] && num(v.mix[n]) > 0);
   const tot = use.reduce((a, n) => a + num(v.mix[n]), 0) || 1;
@@ -375,7 +375,7 @@ function price(v) {
 class Component extends DCLogic {
   constructor(p) {
     super(p);
-    const v = { cud: '333000', units: '8', oh: '15', fx: '88', util: '50', w: '4', c: '0.1',
+    const v = { cud: '333000', units: '8', oh: '15', fx: '92.84', util: '50', w: '4', c: '0.1',
       mix: { 'gp-multiturn': '50', 'gp-chat': '15', 'agentic-replay': '20', 'gp-heavy-tail': '15' },
       on: { 'gp-multiturn': true, 'gp-chat': true, 'agentic-replay': true, 'gp-heavy-tail': true },
       tiers: { interactive: false, standard: true, agent: true, batch: true },
@@ -413,7 +413,7 @@ class Component extends DCLogic {
         pick: () => this.setState({ detail: t[0] }), pickLabel: sel ? 'Shown below' : 'Show working',
         pickStyle: 'font: 600 13px Inter, sans-serif; min-height: 44px; padding: 8px 12px; border-radius: 8px; cursor: pointer; border: 1px solid ' + (sel ? '#2448E8; background: #EEF2FF; color: #2448E8' : '#CBD2DE; background: #fff; color: #344054') }; });
     const steps = det.ok ? [
-      { t: 'Cost per hour', v: A.units + ' × ₹' + num(A.cud).toLocaleString('en-IN') + ' ÷ 8,760 × ' + (1 + num(A.oh) / 100).toFixed(2) + ' = ₹' + r.hr.toFixed(1) },
+      { t: 'Cost per hour', v: A.units + ' × ₹' + num(A.cud).toLocaleString('en-IN') + ' × 12 ÷ 8,760 × ' + (1 + num(A.oh) / 100).toFixed(2) + ' = ₹' + r.hr.toFixed(1) },
       { t: 'Mix throughput at the knee', v: Math.round(det.Tmix).toLocaleString('en-IN') + ' tok/s, ' + det.q.toFixed(3) + ' input-equivalents per token' },
       { t: 'Capacity', v: Math.round(det.cap).toLocaleString('en-IN') + ' input-equivalent tok/s' },
       { t: 'Input price', v: '₹' + r.hr.toFixed(1) + ' ÷ (' + Math.round(det.cap).toLocaleString('en-IN') + ' × ' + Math.round(r.u * 100) + '% × 3,600) × 1M = ₹' + det.pin.toFixed(4) },
@@ -449,7 +449,7 @@ class Component extends DCLogic {
         return { name: n, run: K[n].run, on: !!S.v.on[n], toggle: () => this.edit((v) => { v.on[n] = !v.on[n]; }),
           knee: k ? k[0] + ' ' + K[n].unit + ' · ' + Math.round(k[1] + k[2]).toLocaleString('en-IN') + ' tok/s' : 'No stage within ' + tierName,
           kneeStyle: 'font-size: 14px; font-variant-numeric: tabular-nums; color: ' + (k ? '#0F172A' : '#B42318') }; }),
-      fields: [fld('cud', 'CUD per g4-standard-48 (₹ / yr)', 1000), fld('units', 'g4-standard-48 units', 1), fld('oh', 'Overhead (%)', 1), fld('util', 'Utilization (%)', 5), fld('fx', '₹ per US$', 0.5)],
+      fields: [fld('cud', 'CUD per g4-standard-48 (₹ / month, 1-yr commitment)', 1000), fld('units', 'g4-standard-48 units', 1), fld('oh', 'Overhead (%)', 1), fld('util', 'Utilization (%)', 5), fld('fx', '₹ per US$', 0.01)],
       mixFields: WL.map((n) => ({ label: n, val: S.v.mix[n], set: (e) => { const x = e.target.value; this.edit((v) => { v.mix[n] = x; }); } })),
       tierToggles: TIERS.map((t) => ({ label: t[1], on: !!S.v.tiers[t[0]], style: pill(!!S.v.tiers[t[0]]),
         ttft: S.v.slo[t[0]].ttft, tpot: S.v.slo[t[0]].tpot,

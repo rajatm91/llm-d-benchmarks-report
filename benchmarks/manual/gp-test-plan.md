@@ -34,6 +34,8 @@ What each comparison answers:
 | `gp-multiturn.yaml` | conversations, 2-20 turns, think time | 16-320 users | conversation stickiness |
 | `agentic-replay.yaml` | 5,155 real agent sessions (tau2, SWE-bench, BrowseComp, AppWorld) with tools, <= 24k per call | 8-128 concurrent sessions | agent sessions: growing histories, tool calls, shared tool definitions |
 | `voicebot-replay.yaml` | the voicebot workload | 25-160 calls | the production use case |
+| `shape-<input>x<output>.yaml` (13 files) | real text, fixed input x output lengths, 13 cells | Poisson sweep per cell | pricing: the output-token weight `w` |
+| `prefix-hit-*.yaml` (5 files) | 4k in / 256 out at 0 / 50 / 90% shared prefix, two working sets | Poisson sweep per run | pricing: the cached-input weight `c` |
 
 inference-perf runs one data generator per job, so a single mixed-traffic run is not possible. The
 four workloads stand in for the parts of a real mix.
@@ -124,6 +126,35 @@ About 7 h in total.
 
 Run `gp-shared-prefix` and `gp-multiturn` with three arms: B, EPP routing to pods, and EPP routing to
 DP ranks. This only matters if the 2-pod layout is a real option for you.
+
+### 6. Pricing runs (token weights)
+
+> For any other model, and for new Gemma runs, use the generic workloads and `pipeline/run-benchmarks.sh`:
+> `pipeline/docs/benchmarking.md`. The files below are the hand-written Gemma 4 set.
+
+For the rate card (`docs/superpowers/specs/2026-12-15-token-pricing-design.md`, "Measuring the
+weights"). All on the deployment being priced: `profiles/gemma-4-31b-tiered-g4-384-gke.yaml`, arm E
+(`t1-e`). The knee is read afterwards at the tier's limits (Standard: p90 TTFT <= 3 s, p90 TPOT <=
+500 ms), not at the 1000 ms / 100 ms of the `x-slo-*` headers.
+
+| Runs | File | Gives |
+|---|---|---|
+| 12 cells: input 256, 1000, 4000, 16000 x output 64, 256, 1000 | `shape-<input>x<output>.yaml` | `w` |
+| 1 cell: input 24000, output 256 | `shape-24000x256.yaml` | whether long context needs its own price band |
+| 0%; 50% and 90% at an HBM and a CPU-tier working set (5 runs) | `prefix-hit-*.yaml` | `c` |
+| 128 tenants x 6k system prompt | `gp-shared-prefix.yaml` | the real cached share with many system prompts |
+| voicebot | `voicebot-replay.yaml` | replaces agentic-replay as the stand-in for voice bots (20% of the mix) |
+
+- **Three runs each.** The first run of a grid cell uses the sweep; runs 2 and 3 use fixed stages
+  copied from its log, so all three share one stage plan. The knee is taken per run and the rate card
+  uses the median run.
+- **Restart the vLLM pods before every run.** The grid sends the same prompts on every run (same
+  seed), so a cache left in HBM or in the CPU tier turns a repeat into a cached run.
+- **Record per run:** the measured cached share (`cached_tokens / prompt_tokens`) and the draft
+  acceptance from vLLM's spec-decode counters.
+
+A sweep run takes about 35 min (probe + 10 stages x 180 s). 18 grid runs x 3 is about 32 h, plus about
+3 h for `gp-shared-prefix` and `voicebot-replay` x 3.
 
 ## Run hygiene
 

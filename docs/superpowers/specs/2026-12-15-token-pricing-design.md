@@ -20,10 +20,10 @@ A throwaway sample calculator already shows the formula working on the 10–11 D
 - price list design, approved by the owner on 2026-12-16: https://claude.ai/artifact/Ei5BecyANyn2oyLiFoKL9W,
   with its sources in `docs/superpowers/designs/2026-12-16-price-list/`
 
-With the g4-standard-384 priced as 8 × g4-standard-48 at a ₹3,33,000 1-yr CUD each, 15% overhead, 50% utilization, the
+With the g4-standard-384 priced as 8 × g4-standard-48 at ₹3,33,000 per month each on a 1-yr commitment, 15% overhead, 50% utilization, the
 Standard tier at 3 s / 500 ms and a 50/20/15/15 multiturn/agentic/chat/heavy-tail mix (see "Average
-over the traffic mix"), the same formula gives ₹2.93 per 1M input, ₹11.70 per 1M output and ₹2.15 per 1M
-blended. (The first two pages above still show the earlier 1 s / 100 ms tier and 60/20/20 mix: ₹3.12, ₹12.47, ₹2.06. The price list design was drawn with those prices too.) This design turns that calculator into an internal pricing service, and adds the benchmarks that
+over the traffic mix"), the same formula gives ₹35.09 per 1M input, ₹140.33 per 1M output and ₹25.80 per 1M
+blended. (The first two pages above still show the earlier 1 s / 100 ms tier and 60/20/20 mix, with the ₹3,33,000 read as a yearly cost: ₹3.12, ₹12.47, ₹2.06, which is 12 times too low. The price list design was drawn with those prices too.) This design turns that calculator into an internal pricing service, and adds the benchmarks that
 replace its assumed numbers with measured ones.
 
 ## Goals
@@ -58,7 +58,7 @@ replace its assumed numbers with measured ones.
 
 ## Anti-goals (failure even if it works)
 
-- A price no one can trace to runs. If a team asks "why ₹2.15?", the output must answer.
+- A price no one can trace to runs. If a team asks "why ₹25.80?", the output must answer.
 - Pricing from peak throughput (past the knee). It undercharges, and the SLO is broken at that load.
 - Per-team or per-workload prices. Teams get one rate card per model and tier; cross-subsidy between
   workloads is shown, not priced away.
@@ -83,9 +83,9 @@ replace its assumed numbers with measured ones.
 - The deployment being priced is `pipeline/profiles/gemma-4-31b-tiered-g4-384-gke.yaml`: 1 ×
   g4-standard-384, 8 × RTX PRO 6000, TP=1 × 8 replicas, tiered CPU KV + EPP. The tiered CPU KV
   uses host RAM on the same VM, so the machine CUD covers it.
-- The quoted CUD (₹3,33,000 per year) is for a g4-standard-48: 1 × RTX PRO 6000 plus its 48 vCPU
+- The quoted CUD (₹3,33,000 per month, on a 1-year commitment; the owner's figure, 2026-12-17: US$3,586.968588 per month, which is ₹3,33,000 at ₹92.84 per US$) is for a g4-standard-48: 1 × RTX PRO 6000 plus its 48 vCPU
   and host RAM. The benchmarks ran on a g4-standard-384, which is 8 × that shape (8 GPUs, 384 vCPU).
-  The owner confirmed that one g4-standard-384 is priced as 8 × ₹3,33,000 = ₹26,64,000 per year.
+  The owner confirmed that one g4-standard-384 is priced as 8 × ₹3,33,000 = ₹26,64,000 per month (₹3,19,68,000 per year).
 
 ## Approaches considered
 
@@ -112,7 +112,7 @@ The owner also asked for the repo to be organised as three modules: pipeline, be
 ### 1. Cost per hour
 
 ```
-cost/hr = units × CUD ₹ per unit per year ÷ 8,760 × (1 + overhead %)
+cost/hr = units × CUD ₹ per unit per month × 12 ÷ 8,760 × (1 + overhead %)
 ```
 
 A unit is the machine shape the CUD was quoted for (here g4-standard-48, so 8 units make one
@@ -168,8 +168,8 @@ default mix maps the owner's description of it (2026-12-16) onto the closest mea
 | Voice bots | 20% | agentic-replay | Stand-in: long cached prompt, short replies. No tiered `voicebot-replay` run yet |
 | Others | 30% | gp-chat 15% + gp-heavy-tail 15% | Assumed uncached (my call) |
 
-The 30% "others" share moves the Standard blended price between about ₹1.21 (all of it cached like
-the chat apps, priced as gp-multiturn) and ₹2.17 (all gp-chat). The owner's shares are taken as shares of tokens (my call);
+The 30% "others" share moves the Standard blended price between about ₹14.5 (all of it cached like
+the chat apps, priced as gp-multiturn) and ₹26.1 (all gp-chat). The owner's shares are taken as shares of tokens (my call);
 if they are shares of requests or apps, voice bots with a 14k prompt take more than 20% of tokens.
 
 The tool averages GPU time per token, not throughput:
@@ -208,8 +208,11 @@ real depends on `c` and `w`; measuring them is what the benchmarks below are for
 The current `w = 4` and `c = 0.1` are assumptions. Two new benchmark sets measure them, both on the
 tiered + EPP deployment with the same stage plan and three repeats, as in the test plan.
 
-**Shape grid → `w`.** Random prompts, no prefix reuse (like `gp-chat`), fixed lengths: input
-{256, 1k, 4k, 16k} × output {64, 256, 1k}, 12 cells. Each cell is a Poisson sweep through its knee.
+**Shape grid → `w`.** Random prompts, no prefix reuse (like `gp-chat`), fixed lengths. The grid scales
+with the model's context length (`2026-12-18-generic-benchmark-loads-design.md`): inputs at 1/128 to 3/4
+of the context × outputs 128 to 2,048. Twelve corner and edge cells carry the fit and run three times;
+three interior cells check linearity. (The first Gemma 4 runs used input {256, 1k, 4k, 16k} × output
+{64, 256, 1k}.) Each cell is a set of Poisson stages through its knee.
 For each cell, `GPU-seconds per request = gpus ÷ completed req/s at the knee`. Fit
 `GPU-s/request = α·input + β·output + γ` by least squares across the cells. Then `w = β ÷ α`.
 
@@ -328,8 +331,8 @@ it is approved, so teams keep seeing the previous approved prices while a new ve
 
 The inputs of a quote or rate card are the fields the old `pricing.yaml` had: model, the model's
 display name and context length (shown on the price list), profile, setup,
-`cud_unit`, `cud_inr_per_unit_year` (333000), `units` (8), `overhead_pct`, `utilization_pct`, mix,
-weights (fixed values or a fit ID), tiers (each with on/off and its TTFT and TPOT limits), `fx_inr_per_usd`, plus the run IDs. A published card
+`cud_unit`, `cud_inr_per_unit_month` (333000), `units` (8), `overhead_pct`, `utilization_pct`, mix,
+weights (fixed values or a fit ID), tiers (each with on/off and its TTFT and TPOT limits), `fx_inr_per_usd` (92.84, the rate that ties the ₹ cost to the quoted US$ cost), plus the run IDs. A published card
 stores them all, so it can be recomputed and checked.
 
 **Price list page (added 2026-12-16).** `GET /` serves the price list, open without sign-in. It
@@ -381,13 +384,13 @@ ClusterIP; the SSO proxy is the only route in from outside the cluster.
 ## Tests
 
 - **Formula:** with the sample's inputs and the 10–11 Dec tiered runs, `model.py` reproduces
-  unrounded prices matching the sample (₹350 per hour, ₹2.923 input, ₹11.694 output, ₹0.2923
-  cached, ₹2.150 blended, Standard tier at 3 s / 500 ms, knees at 640 users / 28 req/s / 192 sessions /
-  20 req/s), published prices equal to those rounded up to the paisa (₹2.93, ₹11.70, ₹0.30, ₹2.15), and
+  unrounded prices matching the sample (₹4,197 per hour, ₹35.081 input, ₹140.325 output, ₹3.5081
+  cached, ₹25.796 blended, Standard tier at 3 s / 500 ms, knees at 640 users / 28 req/s / 192 sessions /
+  20 req/s), published prices equal to those rounded up to the paisa (₹35.09, ₹140.33, ₹3.51, ₹25.80), and
   recovery of 116 / 99 / 99 / 86% for gp-multiturn / gp-chat / agentic-replay / gp-heavy-tail.
 - **Fit:** synthetic cells generated from known `α, β, γ` come back within 1%.
 - **Limits:** changing a tier's TTFT or TPOT limit moves the knees: Standard at 1 s / 100 ms with the
-  60/20/20 mix gives ₹3.116 input and ₹2.056 blended; a blank limit is not applied.
+  60/20/20 mix gives ₹37.397 input and ₹24.669 blended; a blank limit is not applied.
 - **Edges:** a tier with no passing stage for a workload in the mix fails clearly. Zero shares and
   shares that don't add up to 100 are normalised, and the output says so.
 - **Runs:** parsing the real 10–11 Dec tiered folders gives the same rows as `build_report_data.py`.
@@ -425,7 +428,7 @@ ClusterIP; the SSO proxy is the only route in from outside the cluster.
   whether it uses it or not. Tokens used beyond it are charged on top. Both the commitment and the
   overage use the published rate card for that model and tier (my call: the owner set no discount for
   committing). The tool prices; it does not track commitments or usage (see Non-goals).
-- **Prices are published to 2 decimal places in ₹**, for example ₹2.93 and ₹0.30. Each price is
+- **Prices are published to 2 decimal places in ₹**, for example ₹35.09 and ₹3.51. Each price is
   rounded **up** to the next paisa, so rounding never takes a price below cost (my call). US$ figures
   are shown for reference at 4 decimal places, because 2 places would round most of them to a few
   cents. The JSON output keeps the unrounded values next to the published ones.

@@ -16,7 +16,7 @@
 - Runtime dependencies: `fastapi`, `uvicorn`, `python-multipart` only. Dev: `pytest`, `httpx`. No ORM, pandas or numpy.
 - Run layout: `<setup>/<arm>/<day>/<workload>/<run-id>/` with `config.yaml` (JSON content) and `stage_N_lifecycle_metrics.json`, falling back to `inference-perf.partial.stage_N.yaml` (JSON content) as `build_report_data.py` does.
 - SLO tiers (p90 TTFT s, p90 TPOT ms), defaults: interactive 0.5/50, standard 3/500, agent 3/250, batch no limit. The limits are quote inputs, not constants: each request carries its tiers with their limits, `null` meaning no limit on that metric.
-- `cost/hr = units × cud_inr_per_unit_year ÷ 8760 × (1 + overhead_pct/100)`. Defaults: `cud_unit: g4-standard-48`, `cud_inr_per_unit_year: 333000`, `units: 8`, `overhead_pct: 15`, `utilization_pct: 50`, `fx_inr_per_usd: 88`, mix `{gp-multiturn: 50, agentic-replay: 20, gp-chat: 15, gp-heavy-tail: 15}` (the spec's mapping of production traffic), weights `{output: 4, cached: 0.1}`.
+- `cost/hr = units × cud_inr_per_unit_month × 12 ÷ 8760 × (1 + overhead_pct/100)`. Defaults: `cud_unit: g4-standard-48`, `cud_inr_per_unit_month: 333000`, `units: 8`, `overhead_pct: 15`, `utilization_pct: 50`, `fx_inr_per_usd: 92.84`, mix `{gp-multiturn: 50, agentic-replay: 20, gp-chat: 15, gp-heavy-tail: 15}` (the spec's mapping of production traffic), weights `{output: 4, cached: 0.1}`.
 - Published ₹ prices: rounded **up** to the paisa (2 dp). US$: 4 dp. JSON keeps unrounded values beside published ones.
 - Recovery outside 90–110% is flagged.
 - Rate cards: versions 1, 2, 3 … per model. No delete. The only update is the one decision that moves a `pending` card to `approved` or `rejected`; inputs and result never change. At most one `pending` card per model.
@@ -127,7 +127,7 @@ git commit -m "pricing: project scaffold and inference-perf run parsing"
 - Consumes: `Run`, `Stage` (Task 1).
 - Produces (`llmd_pricing.model`):
   - `DEFAULT_TIERS: dict[str, tuple[float | None, float | None]]` (TTFT s, TPOT ms; `None` = no limit): the Global Constraints defaults
-  - `@dataclass(frozen=True) class Inputs: model: str; setup: str; display_name: str = ""; context_tokens: int = 0; profile: str = ""; cud_unit: str = "g4-standard-48"; cud_inr_per_unit_year: float = 333000; units: int = 8; overhead_pct: float = 15; utilization_pct: float = 50; fx_inr_per_usd: float = 88; mix: dict[str, float] = {defaults}; w: float = 4; c: float = 0.1; tiers: dict[str, tuple[float | None, float | None]] = DEFAULT_TIERS` (the tiers to price, each with its limits). `display_name` and `context_tokens` are stored with the card for the price list and are not used by the math.
+  - `@dataclass(frozen=True) class Inputs: model: str; setup: str; display_name: str = ""; context_tokens: int = 0; profile: str = ""; cud_unit: str = "g4-standard-48"; cud_inr_per_unit_month: float = 333000; units: int = 8; overhead_pct: float = 15; utilization_pct: float = 50; fx_inr_per_usd: float = 92.84; mix: dict[str, float] = {defaults}; w: float = 4; c: float = 0.1; tiers: dict[str, tuple[float | None, float | None]] = DEFAULT_TIERS` (the tiers to price, each with its limits). `display_name` and `context_tokens` are stored with the card for the price list and are not used by the math.
   - `class PricingError(ValueError)`
   - `cost_per_hour(i: Inputs) -> float`
   - `knee(stages: Sequence[Stage], limits: tuple[float | None, float | None]) -> Stage | None`
@@ -153,14 +153,14 @@ I = Inputs(model="gemma-4-31b", setup="tiered")
 
 def test_sample_rate_card_standard():
     r = rate_card(I, RUNS); t = r["tiers"]["standard"]
-    assert r["cost_per_hour_inr"] == pytest.approx(349.7260273972602)
+    assert r["cost_per_hour_inr"] == pytest.approx(4196.712328767123)
     p = t["prices"]
-    assert p["input"]["inr"] == pytest.approx(2.9234274865742456)
-    assert p["output"]["inr"] == pytest.approx(11.693709946296982)
-    assert p["cached"]["inr"] == pytest.approx(0.29234274865742454)
-    assert p["blended"]["inr"] == pytest.approx(2.1497036400609995)
-    assert [p[k]["inr_published"] for k in ("input","output","cached","blended")] == [2.93, 11.70, 0.30, 2.15]
-    assert p["input"]["usd"] == round(2.9234274865742456 / 88, 4)
+    assert p["input"]["inr"] == pytest.approx(35.081129838890945)
+    assert p["output"]["inr"] == pytest.approx(140.32451935556378)
+    assert p["cached"]["inr"] == pytest.approx(3.5081129838890943)
+    assert p["blended"]["inr"] == pytest.approx(25.796443680731993)
+    assert [p[k]["inr_published"] for k in ("input","output","cached","blended")] == [35.09, 140.33, 3.51, 25.80]
+    assert p["input"]["usd"] == round(35.081129838890945 / 92.84, 4)
     rec = {w["workload"]: round(w["recovery_pct"], 1) for w in t["workloads"]}
     assert rec == {"gp-chat": 98.8, "gp-heavy-tail": 85.7, "gp-multiturn": 116.1, "agentic-replay": 99.4}
     knees = {w["workload"]: w["knee_load"] for w in t["workloads"]}
@@ -170,12 +170,12 @@ def test_sample_rate_card_standard():
 def test_tier_limits_are_inputs():
     old = replace(I, tiers={"standard": (1, 100)}, mix={"gp-multiturn": 60, "gp-chat": 20, "agentic-replay": 20})
     t = rate_card(old, RUNS)["tiers"]["standard"]
-    assert t["prices"]["input"]["inr"] == pytest.approx(3.11641256955716)
-    assert t["prices"]["blended"]["inr"] == pytest.approx(2.0557771879448548)
+    assert t["prices"]["input"]["inr"] == pytest.approx(37.396950834685924)
+    assert t["prices"]["blended"]["inr"] == pytest.approx(24.669326255338255)
     assert {w["workload"]: w["knee_load"] for w in t["workloads"]} == {"gp-chat": 28, "gp-heavy-tail": 18, "gp-multiturn": 512, "agentic-replay": 64}
     r = rate_card(I, RUNS)["tiers"]       # default limits: agent 3/250 picks the same knees as standard 3/500
     assert r["agent"]["prices"] == r["standard"]["prices"]
-    assert r["batch"]["prices"]["blended"]["inr"] == pytest.approx(2.0390375237117637)
+    assert r["batch"]["prices"]["blended"]["inr"] == pytest.approx(24.468450284541163)
 def test_null_limit_is_not_applied(): ...   # tiers {"x": (None, 30)} → knee bound by TPOT only; (3, None) → by TTFT only
 
 def test_publish_inr_rounds_up(): assert publish_inr(0.311641) == 0.32 and publish_inr(3.12) == 3.12 and publish_inr(2.0000000001) == 2.0
@@ -395,7 +395,7 @@ def test_upload_quote_submit_approve_round_trip(client):
     body = {"inputs": {"model": "gemma-4-31b", "setup": "tiered", "display_name": "Gemma 4 31B-it", "context_tokens": 32768},
             "weights": {"output": 4, "cached": 0.1}, "run_ids": ids, "note": "first card"}
     q = client.post("/v1/quotes", headers=P, json=body).json()
-    assert q["tiers"]["standard"]["prices"]["blended"]["inr_published"] == 2.15
+    assert q["tiers"]["standard"]["prices"]["blended"]["inr_published"] == 25.80
     body2 = {**body, "inputs": {**body["inputs"], "tiers": {"standard": [1, 100]}, "mix": {"gp-multiturn": 60, "gp-chat": 20, "agentic-replay": 20}}}
     assert client.post("/v1/quotes", headers=P, json=body2).json()["tiers"]["standard"]["prices"]["blended"]["inr_published"] == 2.06
     D = "/v1/rate-cards/gemma-4-31b/%d/decision"
@@ -406,7 +406,7 @@ def test_upload_quote_submit_approve_round_trip(client):
     assert client.post(D % 1, headers=A, json={"approve": True, "comment": "ok"}).status_code == 204
     assert client.post(D % 1, headers=A2, json={"approve": False, "comment": ""}).status_code == 409    # already decided
     row, = client.get("/v1/price-list").json()
-    assert row["display_name"] == "Gemma 4 31B-it" and row["prices"] == {"input": 2.93, "cached": 0.30, "output": 11.70} and row["cached_discount_pct"] == 90
+    assert row["display_name"] == "Gemma 4 31B-it" and row["prices"] == {"input": 35.09, "cached": 3.51, "output": 140.33} and row["cached_discount_pct"] == 90
     assert client.post("/v1/rate-cards", headers=A, json=body).json()["version"] == 2
     assert client.post(D % 2, headers=A, json={"approve": True, "comment": ""}).status_code == 403      # own submission
     assert client.get("/v1/rate-cards/gemma-4-31b/current").json()["version"] == 1                      # pending is not current
@@ -491,8 +491,8 @@ Recovery outside 90–110% is shown in a warning colour. All labels say "g4-stan
 - [ ] **Step 3: Implement the page and the route**
 - [ ] **Step 4: Run; expect PASS**, then a manual check. Locally there is no proxy, so send the email header from the browser with a header-editing extension. Start with `cd pricing && PRICING_DB=/tmp/p.db PRICING_WRITE_TOKEN=dev PRICING_PREPARERS=prep@x.test PRICING_APPROVERS=appr@x.test uv run uvicorn --factory llmd_pricing.api:app_from_env --port 8080`.
   1. No header: http://localhost:8080 shows "No approved prices yet"; `/calculator` shows the platform-team message.
-  2. As `prep@x.test`: upload `tests/fixtures/tiered-20261210.json`; Recalculate shows ₹2.93 / ₹11.70 / ₹0.30 / ₹2.15 at Standard and the same at Agent. Set Standard's TTFT limit to 1: the result shows as stale and Submit is disabled; Recalculate moves the gp-multiturn knee to 512 users and raises the prices. Set it back to 3, Recalculate, and submit v1 with a note. No Approve button is shown, and the price list is still empty.
-  3. As `appr@x.test`: approve v1. The price list now shows the card with ₹2.93 / ₹0.30 / ₹11.70, "90% off input" and "From ₹2.93".
+  2. As `prep@x.test`: upload `tests/fixtures/tiered-20261210.json`; Recalculate shows ₹35.09 / ₹140.33 / ₹3.51 / ₹25.80 at Standard and the same at Agent. Set Standard's TTFT limit to 1: the result shows as stale and Submit is disabled; Recalculate moves the gp-multiturn knee to 512 users and raises the prices. Set it back to 3, Recalculate, and submit v1 with a note. No Approve button is shown, and the price list is still empty.
+  3. As `appr@x.test`: approve v1. The price list now shows the card with ₹35.09 / ₹3.51 / ₹140.33, "90% off input" and "From ₹35.09".
   4. As `appr@x.test`: change utilization to 60, Recalculate, submit v2. The Approve button is not offered on v2, and the price list still shows v1's prices.
 - [ ] **Step 5: Commit** — `git commit -m "pricing: calculator page with submit and approval"`
 

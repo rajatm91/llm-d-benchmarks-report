@@ -20,10 +20,10 @@ router:
         - type: inflight-load-producer
         - type: prefix-cache-affinity-filter
           parameters:
-            # NOT CALIBRATED for Qwen3.6-35B-A3B: 8023 is Gemma 4 31B's value on the same GPU, kept as a
-            # placeholder. Run calibrate.sh after the first deploy and set the result (docs/fine-tuning.md).
+            # Calibrated 2026-12-18 on the tiered deployment (BF16, TP=1, max_num_batched_tokens 8192), cold
+            # prefill: about 35k tokens/s, as reported; put the exact calibrate.sh figure here.
             # CPU-tier restores are slower than HBM hits; calibration doesn't see them.
-            peakPrefillThroughput: 8023
+            peakPrefillThroughput: 35000
             maxTTFTPenaltyMs: 1000
         - type: token-load-scorer
           parameters:
