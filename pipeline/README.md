@@ -45,6 +45,7 @@ The cluster needs a few things in place first (GPU nodes, a Gateway, the Inferen
 | [Air-gapped deploys](docs/air-gapped.md) | When the cluster has no internet access. `bundle.sh`, image mirroring, `install-lws.sh`. |
 | [Operations](docs/operations.md) | Validating, deploying, verifying, day-2 changes, Jenkins, troubleshooting. |
 | [Fine-tuning](docs/fine-tuning.md) | After the first deploy of a new model or accelerator. Router calibration and prefix-cache sizing. |
+| [Benchmarking](docs/benchmarking.md) | To load-test a deployment: for its price per 1M tokens, or to compare strategies. The strategy, `run-benchmarks.sh`, where results go. |
 | [Token pricing portal](docs/pricing-portal/README.md) | To see how a price per 1M tokens is worked out. A clickable prototype of the calculator, price list and approval, with sample data. |
 
 ## Commands
@@ -54,6 +55,7 @@ The cluster needs a few things in place first (GPU nodes, a Gateway, the Inferen
 | `./deploy.sh <profile> --dry-run` | Render to `.build/<name>/{modelserver,router}.yaml` | network or `.cache/` |
 | `./deploy.sh <profile>` | Render, preflight, apply, wait for Ready, smoke test, print measured KV cache | cluster |
 | `./deploy.sh <profile> --delete` | Delete exactly what the render contains | cluster |
+| `./run-benchmarks.sh <profile> <plan> ../benchmarks/generic` | Run the inference-perf workloads against the deployment, sized from the profile; `--dry-run` only writes the job files ([Benchmarking](docs/benchmarking.md)) | cluster |
 | `./deploy.sh <profile> --name` | Print the derived deployment name | — |
 | `./deploy.sh <profile> --env` | Print every resolved setting | — |
 | `./deploy.sh <profile> --kv-cache` | Read `modelserver.kvCache` values from the running pods' vLLM logs | cluster |

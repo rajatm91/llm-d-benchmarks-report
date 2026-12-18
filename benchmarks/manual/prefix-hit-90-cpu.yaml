@@ -1,0 +1,154 @@
+# Prefix-hit grid (inference-perf v0.7.1): measures the cached-input weight `c` of the token pricing spec
+# (docs/superpowers/specs/2026-12-15-token-pricing-design.md, "Measuring the weights").
+#
+# One run of the grid, a variant of gp-shared-prefix.yaml: one shape (4,000 input, 256 output), a shared
+# prefix + a unique question. Five runs, one file each:
+#
+#   file                 prefix  question  prefixes  prompts per prefix
+#   prefix-hit-0-none     (random prompts, no shared prefix)
+#   prefix-hit-50-hbm      2000       2000        128        125
+#   prefix-hit-50-cpu      2000       2000       1024         16
+#   prefix-hit-90-hbm      3600        400        128        125
+#   prefix-hit-90-cpu      3600        400       1024         16
+#
+# Working set (estimates from gp-shared-prefix.yaml: ~40 KB/token + ~0.4 GB per cached prefix, ~20-30 GB
+# of a pod's HBM KV free after the running batch, 100 GiB CPU tier per pod; the EPP pins a prefix to a pod):
+#   hbm: 128 prefixes  ->  16 per pod, ~8-9 GB:   stays in GPU KV.
+#   cpu: 1,024 prefixes -> 128 per pod, ~61-70 GB: spills to the CPU tier, fits HBM + CPU.
+#   Check it per run: vllm:external_prefix_cache_hits ~0 for hbm and well above 0 for cpu. If not, redo
+#   the sizing from "GPU KV cache size" in the vLLM log and change num_groups (keep num_groups x num_prompts_per_group
+#   >= 16,000).
+# The published c comes from the cpu runs; the hbm c is reported next to it.
+#
+# The hit rate in the run name is the target. Use the measured one (cached_tokens / prompt_tokens per
+#   stage) in the fit: prompts are built once and the index restarts every stage (v0.7.1), so a stage
+#   re-sends the previous stage's prompts, and those hit on the question too. The 0% run uses the
+#   `random` generator (fresh tokens per request) so it has no such repeats. Prompts are random tokens
+#   in all five runs, so draft acceptance is the same across the grid.
+# Deployment: tiered CPU KV + EPP (profiles/gemma-4-31b-tiered-g4-384-gke.yaml), arm t1-e.
+#   Restart the vLLM pods between runs: a warm cache (HBM or CPU tier) flatters the next run.
+# Load: sweep for the first run of each variant, fixed stages from its log for repeats 2 and 3, as in
+#   the shape-*.yaml files.
+#
+# Fill in every <...>, then:
+#   kubectl apply -n <namespace> -f benchmarks/manual/prefix-hit-90-cpu.yaml
+#   kubectl logs -n <namespace> -f job/prefix-hit-90-cpu -c inference-perf
+# Rerun: kubectl delete job prefix-hit-90-cpu -n <namespace>, then apply again.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prefix-hit-90-cpu
+data:
+  config.yml: |
+    api:
+      type: completion
+      streaming: true
+      headers:
+        x-slo-ttft-ms: "1000"
+        x-slo-tpot-ms: "100"
+
+    server:
+      type: vllm
+      model_name: google/gemma-4-31B-it
+      base_url: <http://GATEWAY_IP>   # tiered + EPP gateway
+      ignore_eos: true                # outputs are exactly 256 tokens
+      wait_for: reachable
+
+    tokenizer:
+      pretrained_model_name_or_path: /data/tokenizer
+
+    data:
+      type: shared_prefix
+      shared_prefix:
+        num_groups: 1024          # prefixes: the working set
+        num_prompts_per_group: 16   # prefixes x prompts >= 16,000 >= largest stage (rate x 180 s)
+        system_prompt_len: 3600   # shared prefix; prefix + question = 4,000
+        question_len: 400
+        output_len: 256
+        seed: 42
+
+    load:
+      type: poisson
+      sweep:                          # first run of a variant; repeats use fixed stages (see shape-4000x256.yaml)
+        type: linear
+        num_requests: 2000            # probe burst, sent in 5 s; it also warms every prefix once
+        timeout: 60
+        saturation_percentile: 95
+        num_stages: 10
+        stage_duration: 180
+      # stages:                       # repeats 2 and 3: the first run's rates
+      #   - {rate: <r1>, duration: 180}
+      num_workers: 8
+      worker_max_concurrency: 300     # 8 x 300 = 2,400 >= the 2,000-request probe burst in flight
+      request_timeout: 840            # gateway timeoutSec 900 - 60
+      base_seed: 42
+
+    metrics:                          # server-side metrics per stage, from Google Cloud Managed Prometheus:
+      type: prometheus                # prefix_cache_hits/queries (HBM) and external_prefix_cache_hits/queries
+      prometheus:                     # (the CPU tier) tell the two working sets apart
+        google_managed: true
+        scrape_interval: 15           # = the vLLM PodMonitoring interval
+        filters:                      # only this deployment's vLLM pods
+          - 'namespace="<namespace>"'
+          - 'pod=~"<deployment-name>-.*"'
+                                      # The Job's service account needs roles/monitoring.viewer on the project.
+
+    report:
+      request_lifecycle:
+        summary: true
+        per_stage: true
+        per_request: true             # exact SLO pass rate (goodput) per request
+        per_request_fields:           # timings only: raw prompts would be GBs
+          request: false
+          response: false
+          info: false
+          response_chunks: false
+          computed_metrics: true
+      prometheus:
+        summary: true
+        per_stage: true               # Counter totals read 2x high (vLLM v0.34 Rust frontend); count requests
+                                      # from request_lifecycle instead.
+
+    storage:
+      local_storage:
+        path: /results/prefix-hit-90-cpu-{timestamp}
+      google_cloud_storage:
+        bucket_name: <bucket>
+        path: <folder>/t1-e/<deployment-name>/prefix-hit-90-cpu/{timestamp}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: prefix-hit-90-cpu
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      serviceAccountName: llm-d-modelserver   # SERVICE_ACCOUNT from pipeline/envs/<env>.env (needs GCS read + write)
+      initContainers:
+        - name: fetch-tokenizer               # tokenizer/config files only, no weights
+          image: <DOWNLOADER_IMAGE>           # from pipeline/envs/<env>.env
+          command: ["/bin/bash", "-c"]
+          args:
+            - gcloud storage rsync --recursive --exclude='.*\.(safetensors|bin|pth|pt)$'
+              gs://models_registry/google__gemma-4-31b-it /data/tokenizer
+          volumeMounts: [{name: data, mountPath: /data}]
+      containers:
+        - name: inference-perf
+          image: <INFERENCE_PERF_IMAGE>       # v0.7.1
+          command: ["inference-perf"]   # the image may have no ENTRYPOINT
+          args: ["--config_file", "/config/config.yml"]
+          env:
+            - {name: HF_HUB_OFFLINE, value: "1"}
+            - {name: TRANSFORMERS_OFFLINE, value: "1"}
+          resources:
+            requests: {cpu: "8", memory: 32Gi}
+          volumeMounts:
+            - {name: config, mountPath: /config}
+            - {name: data, mountPath: /data}
+            - {name: results, mountPath: /results}
+      volumes:
+        - {name: config, configMap: {name: prefix-hit-90-cpu}}
+        - {name: data, emptyDir: {}}
+        - {name: results, emptyDir: {}}

@@ -1,0 +1,40 @@
+# What pipeline/run-benchmarks.sh runs from this folder, and how (pipeline/docs/benchmarking.md).
+shape:
+  # Every cell is input x output tokens. Inputs are fractions of the model's context length
+  # (--max-model-len): 65,536 gives 512 ... 49,152; 32,768 gives 256 ... 24,576.
+  inputs: [1/128, 1/64, 1/32, 1/16, 1/8, 1/4, 3/8, 3/4]
+  outputs: [128, 256, 512, 1024, 1536, 2048]
+  # Run by default. Any other cell: name it, e.g. shape-1024x256.
+  fit:                    # corners and edges: these carry the fit of the output-token weight w
+    - [1/128, 128]
+    - [1/128, 512]
+    - [1/128, 2048]
+    - [1/16, 128]
+    - [1/16, 512]
+    - [1/16, 2048]
+    - [1/4, 128]
+    - [1/4, 512]
+    - [1/4, 2048]
+    - [3/4, 128]
+    - [3/4, 512]
+    - [3/4, 2048]
+  check:                  # interior: test that cost is linear in input and output
+    - [1/32, 1024]
+    - [1/8, 1536]
+    - [3/8, 256]
+
+sets:
+  # pricing: the deployment a model is priced on. "prefix-hit" = every prefix-hit-*.yaml, "shape" = fit + check.
+  pricing: [gp-chat, gp-heavy-tail, gp-multiturn, gp-shared-prefix, agentic-replay, voicebot-replay, prefix-hit, shape]
+  # compare: the same workloads on another strategy of the model (with or without the router, a new strategy).
+  compare: [gp-chat, gp-heavy-tail, gp-multiturn, gp-shared-prefix, agentic-replay, voicebot-replay]
+
+# Jobs that measure caching, or that a warm cache would flatter: the deployment is reset before each.
+# The others send prompts nothing else sends and run back to back.
+cold: [gp-multiturn, gp-shared-prefix, agentic-replay, voicebot-replay, prefix-hit]
+
+# What sets the price, run BENCH_REPEATS times (default 3) in a pricing run: w from the fit cells,
+# c from the 0% and CPU-tier prefix-hit runs. Everything else runs once.
+repeat:
+  shape: fit
+  jobs: [prefix-hit-0-none, prefix-hit-50-cpu, prefix-hit-90-cpu]

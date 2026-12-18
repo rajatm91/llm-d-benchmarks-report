@@ -1,0 +1,157 @@
+# Shape grid (inference-perf v0.7.1): measures the output-token weight `w` of the token pricing spec
+# (docs/superpowers/specs/2026-12-15-token-pricing-design.md, "Measuring the weights").
+#
+# One cell of the grid: every request has exactly 4000 input and 256 output tokens, no prefix reuse.
+#   Grid (12 files, shape-<input>x<output>.yaml): input 256, 1000, 4000, 16000  x  output 64, 256, 1000
+#   shape-24000x256.yaml: the long-context cell. Reported with its recovery, not part of the fit.
+#   Fit: GPU-s/request = gpus / completed req/s at the knee = a x input + b x output + g; w = b / a.
+# Deployment: tiered CPU KV + EPP (profiles/gemma-4-31b-tiered-g4-384-gke.yaml), arm t1-e, the one
+#   being priced. The x-slo-* headers stay at the values of the four priced workloads so the router
+#   sees the same requests; the knee is read afterwards at the tier's limits (Standard: 3 s / 500 ms).
+#
+# Prompts are real text (data.type synthetic: a slice of the built-in 5 MB Shakespeare corpus from a
+#   random offset, cut to the exact token count), not random tokens: the profile runs MTP speculative
+#   decoding, and random tokens accept far fewer drafts, which would inflate w.
+#   Workers are seeded base_seed + worker id, so offsets differ per worker, but every run with the same
+#   base_seed sends the same prompts. Restart the vLLM pods between runs: a leftover cache (HBM or the
+#   CPU tier) would turn a repeat into a cached run. Check that the cached share of each stage is ~0.
+#
+# Load: the first run of a cell uses the automatic sweep, since each cell saturates at a different
+#   rate (stages: linear, 1 req/s up to the probed saturation rate; see gp-chat-sweep.yaml).
+#   Repeats 2 and 3: replace `sweep:` with `stages:` holding the rates the first run logged
+#   ("Saturation point estimated at ..." and the per-stage report), so all three use one stage plan.
+#   If stage 1 (1 req/s) already misses the SLO (likely at 16000 and 24000 input), rerun with fixed
+#   stages below 1 req/s, e.g. 0.1, 0.2, 0.4, 0.6, 0.8, 1.
+#
+# Record per run: draft acceptance from vLLM's spec-decode counters (accepted / draft tokens; check the
+#   names on /metrics), next to the acceptance of gp-multiturn and agentic-replay.
+#
+# Fill in every <...>, then:
+#   kubectl apply -n <namespace> -f benchmarks/manual/shape-4000x256.yaml
+#   kubectl logs -n <namespace> -f job/shape-4000x256 -c inference-perf
+# Rerun: kubectl delete job shape-4000x256 -n <namespace>, then apply again.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: shape-4000x256
+data:
+  config.yml: |
+    api:
+      type: completion
+      streaming: true
+      headers:
+        x-slo-ttft-ms: "1000"
+        x-slo-tpot-ms: "100"
+
+    server:
+      type: vllm
+      model_name: google/gemma-4-31B-it
+      base_url: <http://GATEWAY_IP>   # tiered + EPP gateway
+      ignore_eos: true                # outputs are exactly 256 tokens
+      wait_for: reachable
+
+    tokenizer:
+      pretrained_model_name_or_path: /data/tokenizer
+
+    data:
+      type: synthetic                 # real text from the built-in corpus, cut to the exact length
+      input_distribution:
+        type: fixed                   # every value = mean (v0.7.1 generate_distribution)
+        min: 4000
+        max: 4000
+        mean: 4000
+        std_dev: 0
+        total_count: 100000           # length table; index restarts each stage, so >= largest stage (rate x 180 s)
+      output_distribution:
+        type: fixed
+        min: 256
+        max: 256
+        mean: 256
+        std_dev: 0
+        total_count: 100000
+
+    load:
+      type: poisson
+      sweep:                          # first run of a cell; repeats use fixed stages (see the header)
+        type: linear
+        num_requests: 2000            # probe burst, sent in 5 s
+        timeout: 60                   # probe window; in-flight probe requests are then cancelled
+        saturation_percentile: 95
+        num_stages: 10
+        stage_duration: 180
+      # stages:                       # repeats 2 and 3: the first run's rates
+      #   - {rate: <r1>, duration: 180}
+      num_workers: 8
+      worker_max_concurrency: 300     # 8 x 300 = 2,400 >= the 2,000-request probe burst in flight
+      request_timeout: 840            # gateway timeoutSec 900 - 60
+      base_seed: 42
+
+    metrics:                          # server-side metrics per stage, from Google Cloud Managed Prometheus
+      type: prometheus
+      prometheus:
+        google_managed: true
+        scrape_interval: 15           # = the vLLM PodMonitoring interval
+        filters:                      # only this deployment's vLLM pods
+          - 'namespace="<namespace>"'
+          - 'pod=~"<deployment-name>-.*"'
+                                      # The Job's service account needs roles/monitoring.viewer on the project.
+
+    report:
+      request_lifecycle:
+        summary: true
+        per_stage: true
+        per_request: true             # exact SLO pass rate (goodput) per request
+        per_request_fields:           # timings only: raw prompts would be GBs
+          request: false
+          response: false
+          info: false
+          response_chunks: false
+          computed_metrics: true
+      prometheus:
+        summary: true
+        per_stage: true               # Counter totals read 2x high (vLLM v0.34 Rust frontend); count requests
+                                      # from request_lifecycle instead.
+
+    storage:
+      local_storage:
+        path: /results/shape-4000x256-{timestamp}
+      google_cloud_storage:
+        bucket_name: <bucket>
+        path: <folder>/t1-e/<deployment-name>/shape-4000x256/{timestamp}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: shape-4000x256
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      serviceAccountName: llm-d-modelserver   # SERVICE_ACCOUNT from pipeline/envs/<env>.env (needs GCS read + write)
+      initContainers:
+        - name: fetch-tokenizer               # tokenizer/config files only, no weights
+          image: <DOWNLOADER_IMAGE>           # from pipeline/envs/<env>.env
+          command: ["/bin/bash", "-c"]
+          args:
+            - gcloud storage rsync --recursive --exclude='.*\.(safetensors|bin|pth|pt)$'
+              gs://models_registry/google__gemma-4-31b-it /data/tokenizer
+          volumeMounts: [{name: data, mountPath: /data}]
+      containers:
+        - name: inference-perf
+          image: <INFERENCE_PERF_IMAGE>       # v0.7.1
+          command: ["inference-perf"]   # the image may have no ENTRYPOINT
+          args: ["--config_file", "/config/config.yml"]
+          env:
+            - {name: HF_HUB_OFFLINE, value: "1"}
+            - {name: TRANSFORMERS_OFFLINE, value: "1"}
+          resources:
+            requests: {cpu: "8", memory: 32Gi}
+          volumeMounts:
+            - {name: config, mountPath: /config}
+            - {name: data, mountPath: /data}
+            - {name: results, mountPath: /results}
+      volumes:
+        - {name: config, configMap: {name: shape-4000x256}}
+        - {name: data, emptyDir: {}}
+        - {name: results, emptyDir: {}}

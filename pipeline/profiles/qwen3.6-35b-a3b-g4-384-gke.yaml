@@ -21,7 +21,7 @@ modelserver:
   tensorParallel: 1                       # whole model on one 96 GB GPU (BF16 ~72 GB)
   replicas: 8                             # 1 node x 8 GPUs / tensorParallel 1
   args:
-    - --max-model-len=32768               # longest prompt + reply accepted (the model's native limit is 262,144)
+    - --max-model-len=65536               # longest prompt + reply accepted (the model's native limit is 262,144)
     - --enable-prefix-caching             # vLLM's default; pinned because the EPP's prefix routing depends on it.
                                           # The recipe calls prefix caching on the linear-attention layers experimental.
     - --enable-prompt-tokens-details      # usage.prompt_tokens_details.cached_tokens per request (prefix hits)
@@ -40,7 +40,7 @@ router:
   chartVersion: v1.0.0
   values:
     - guides/optimized-baseline/router/optimized-baseline.values.yaml
-    - combos/qwen3.6-35b-a3b-g4-384/router-e-tuned.values.yaml   # arm E graph; peakPrefillThroughput not calibrated yet
+    - combos/qwen3.6-35b-a3b-g4-384/router-e-tuned.values.yaml   # arm E graph; peakPrefillThroughput 35000 (2026-12-18)
   set:
     - router.epp.image.tag=v1.0.0
 gateway:
