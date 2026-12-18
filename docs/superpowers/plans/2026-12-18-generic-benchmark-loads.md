@@ -1,5 +1,9 @@
 # Generic Benchmark Loads Implementation Plan
 
+> **Partly superseded (2026-12-18):** the capacity model, the decode probe and the capacity file in this plan were
+> replaced by one measured rate (`BENCH_CHAT_RATE`). See "Changed after the first cluster run" in the spec and
+> `pipeline/docs/benchmarking.md`.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** One folder of inference-perf workloads (`benchmarks/generic/`) whose sizes are rules, filled in per deployment by `pipeline/run-benchmarks.sh`, so a new model needs only a profile.

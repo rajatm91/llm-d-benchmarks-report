@@ -339,8 +339,8 @@ yq 'del(.draftModel) | del(.weights.draftGcsUri)' profiles/baseline-specdec-agen
 echo "ok  speculativeConfig.method / num_speculative_tokens required"
 # benchmark sizing: the rules engine, then a dry run of the generic workloads for one profile
 python3 lib/bench.py >/dev/null 2>&1 || fail bench "lib/bench.py self-check failed"
-B=$(BENCH_BUCKET=b INFERENCE_PERF_IMAGE=example.test/ip BENCH_RUN_DATE=2000-01-01 BENCH_TPOT=0.02 BENCH_CAPACITY_FILE= \
-    ./run-benchmarks.sh profiles/qwen3.6-35b-a3b-tiered-g4-384-gke.yaml selftest ../benchmarks/generic --recalc --dry-run 2>&1) ||
+B=$(BENCH_BUCKET=b INFERENCE_PERF_IMAGE=example.test/ip BENCH_RUN_DATE=2000-01-01 BENCH_CHAT_RATE=75 \
+    ./run-benchmarks.sh profiles/qwen3.6-35b-a3b-tiered-g4-384-gke.yaml selftest ../benchmarks/generic --dry-run 2>&1) ||
   fail bench "run-benchmarks.sh --dry-run failed: $B"
 D=.build/bench/qwen3-6-35b-a3b-tiered-g4-384-vllm/selftest/2000-01-01
 [[ $(ls "$D"/*.yaml | wc -l) -eq 56 ]] || fail bench "expected 56 job files (26 + 2 x 15 repeats), got $(ls "$D"/*.yaml | wc -l)"
@@ -348,7 +348,7 @@ for f in "$D"/*.yaml; do yq -e 'true' "$f" >/dev/null 2>&1 || fail bench "not va
 grep -q 'num_groups: 128 ' "$D/prefix-hit-50-hbm.r1.yaml" && grep -q 'num_groups: 4096 ' "$D/prefix-hit-50-cpu.r1.yaml" &&
   grep -q 'num_groups: 256 ' "$D/gp-shared-prefix.r1.yaml" && [[ -f $D/shape-49152x2048.r3.yaml ]] ||
   fail bench "Qwen sizes changed (prefix groups 128 / 4096, shared-prefix groups 256, shape-49152x2048)"
-! BENCH_BUCKET=b INFERENCE_PERF_IMAGE=x BENCH_TPOT=0.02 ./run-benchmarks.sh profiles/pd-gke.yaml selftest ../benchmarks/generic --dry-run >/dev/null 2>&1 ||
+! BENCH_BUCKET=b INFERENCE_PERF_IMAGE=x BENCH_CHAT_RATE=75 ./run-benchmarks.sh profiles/pd-gke.yaml selftest ../benchmarks/generic --dry-run >/dev/null 2>&1 ||
   fail bench "P/D profile accepted"
 rm -rf .build/bench/*/selftest; rmdir .build/bench/* .build/bench 2>/dev/null || true
 echo "ok  benchmark sizing and dry run"
