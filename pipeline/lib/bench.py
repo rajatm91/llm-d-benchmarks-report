@@ -204,6 +204,8 @@ def plan(cap, suite, files, set_name, repeats, named):
 # ---- rules ----------------------------------------------------------------------------------------------------
 ALLOWED = (ast.Expression, ast.BinOp, ast.UnaryOp, ast.Call, ast.Name, ast.Load, ast.Constant, ast.keyword, ast.List,
            ast.Tuple, ast.IfExp, ast.Compare, ast.operator, ast.unaryop, ast.cmpop)
+if sys.version_info < (3, 8):   # older Python parses a number as ast.Num, not ast.Constant
+    ALLOWED += (ast.Num,)
 
 
 def fmt(v):

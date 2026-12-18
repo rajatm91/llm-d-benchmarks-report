@@ -91,9 +91,17 @@ smoke_test() {
     ip=$(kubectl get service "$NAME-epp" -n "$NAMESPACE" -o jsonpath='{.spec.clusterIP}')
   fi
   log "smoke test via http://$ip/v1/completions"
-  kubectl run "smoke-$NAME" --rm -i --restart=Never -n "$NAMESPACE" --image="$SMOKE_IMAGE" -- \
-    curl -sS --fail-with-body -m 300 "http://$ip/v1/completions" -H 'Content-Type: application/json' \
-    -d "{\"model\":\"$MODEL\",\"prompt\":\"Say hello.\",\"max_tokens\":16}"
+  # Retried: a Gateway answers 404 ("fault filter abort" on GKE) for some minutes after the HTTPRoute is
+  # Accepted, until its load balancer has the route. A pod left by an interrupted run is removed first.
+  local deadline=$((SECONDS + 600))
+  until kubectl delete pod "smoke-$NAME" -n "$NAMESPACE" --ignore-not-found >/dev/null &&
+      kubectl run "smoke-$NAME" --rm -i --restart=Never -n "$NAMESPACE" --image="$SMOKE_IMAGE" -- \
+        curl -sS --fail-with-body -m 300 "http://$ip/v1/completions" -H 'Content-Type: application/json' \
+        -d "{\"model\":\"$MODEL\",\"prompt\":\"Say hello.\",\"max_tokens\":16}"; do
+    ((SECONDS < deadline)) || die "smoke test still failing after 10m: kubectl describe httproute $NAME -n $NAMESPACE"
+    log "smoke test failed; retrying in 20s (the Gateway may not have the route yet)"
+    sleep 20
+  done
   log "done: $NAME serving $MODEL at http://$ip"
 }
 

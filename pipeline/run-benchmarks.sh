@@ -74,6 +74,7 @@ NAMED=("$@")
 cd "$ROOT"
 eval "$(./deploy.sh "$PROFILE" --env)"     # NAME, NAMESPACE, MODEL, MODEL_GCS_URI, SERVICE_ACCOUNT, GATEWAY_*, MS_*, KV_*
 : "${BENCH_BUCKET:?set BENCH_BUCKET (GCS bucket for the results)}"
+BENCH_BUCKET=${BENCH_BUCKET#gs://}; BENCH_BUCKET=${BENCH_BUCKET%/}   # the name alone: gs://name/ is a common way to write it
 : "${INFERENCE_PERF_IMAGE:?set INFERENCE_PERF_IMAGE}"
 MODEL_NAME=${BENCH_MODEL:-$MODEL}
 RUN_DATE=${BENCH_RUN_DATE:-$(date +%F)}
