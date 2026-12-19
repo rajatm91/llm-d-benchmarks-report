@@ -216,6 +216,15 @@ BENCH_CHAT_RATE=40 BENCH_RUN_DATE=2026-12-18-low ./run-benchmarks.sh -e dev <pro
 
 A run that is resumed skips what finished (`<job>.r<n>.done` in the local folder). A failed or timed-out job is
 written to `summary.tsv` and the run goes on; the script exits 1 at the end if any job did not finish.
+
+To see where a run is, add `--status` to its command in another shell (same arguments and settings; set
+`BENCH_RUN_DATE` if the run started on an earlier day). It lists every job as `done`, `running`, `pending`,
+`failed`, `timeout` or `interrupted` (the script died during that job), from the local folder: it needs no
+cluster and starts nothing.
+
+```bash
+BENCH_RUN_DATE=2026-12-18 ./run-benchmarks.sh -e dev <profile> tiered ../benchmarks/generic --status
+```
 `gp-chat-sweep` is not in any set: name it. It is the only job that runs without `BENCH_CHAT_RATE`.
 
 ### Settings

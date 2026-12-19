@@ -6,6 +6,9 @@
 #   ./run-benchmarks.sh -e dev profiles/qwen3.6-35b-a3b-g4-384-gke.yaml epp ../benchmarks/generic --set compare
 #   ./run-benchmarks.sh ... shape-1024x256 gp-chat    # only these jobs
 #   ./run-benchmarks.sh ... --dry-run                 # only write the filled-in job files (no cluster needed)
+#   ./run-benchmarks.sh ... --status                  # where a run is: every job as done | running | pending | failed |
+#                                                     # timeout | interrupted. Same arguments and settings as the run
+#                                                     # (BENCH_RUN_DATE too, after midnight); from another shell, no cluster needed
 #
 # <plan> is a short label for the strategy (tiered, epp, direct, pd, ...): it names the results folder.
 #   "direct" also sends the load to <Gateway>/direct (its Service and HTTPRoute must exist already:
@@ -52,10 +55,11 @@ ROOT=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=lib/env.sh
 source "$ROOT/lib/env.sh"
 env_args "$@"; set -- ${ARGS[@]+"${ARGS[@]}"}
-DRY=; SET=; ARGS=()
+DRY=; STATUS=; SET=; ARGS=()
 while (($#)); do
   case $1 in
     --dry-run) DRY=1 ;;
+    --status)  STATUS=1 ;;
     --set)     SET=${2:?--set needs a name}; shift ;;
     --set=*)   SET=${1#*=} ;;
     *)         ARGS+=("$1") ;;
@@ -209,6 +213,25 @@ record() {
     { NO_GCLOUD=1; log "WARNING: could not copy $(basename "$1") to $GCS/_run/ from this host: job files and logs stay in $OUT only"; }
 }
 
+# status <job> <repeat>: one line of --status, from the .done files, summary.tsv and the "running" file of the run loop
+status() {
+  local j=$1 rep=r$2 at= st= took= cj= cr= pid= since=
+  IFS=$'\t' read -r at _ _ st took < <(awk -F'\t' -v j="$j" -v r="$rep" '$2 == j && $3 == r' "$OUT/summary.tsv" 2>/dev/null | tail -1) || true
+  [[ ! -f $OUT/running ]] || IFS=$'\t' read -r cj cr pid since < "$OUT/running" || true
+  if [[ -f $OUT/$j.$rep.done ]]; then st=done
+  elif [[ $cj == "$j" && $cr == "$rep" ]]; then
+    took=; at=$since; kill -0 "$pid" 2>/dev/null && st=running || st=interrupted    # the script that wrote it is gone
+  elif [[ $st == done ]]; then st=; took=; at=                                      # its .done was deleted to run it again
+  fi
+  printf '%s\t%s\t%s\t%s\t%s\n' "$j" "$rep" "${st:-pending}" "${took:--}" "${at:--}"
+}
+if [[ -n $STATUS ]]; then
+  s=$(for r in "${RUNS[@]}"; do IFS=$'\t' read -r j tpl rep cold vars <<<"$r"; status "$j" "$rep"; done)
+  { printf 'JOB\tRUN\tSTATE\tTOOK\tAT\n'; echo "$s"; } | column -t
+  log "$OUT: $(cut -f3 <<<"$s" | sort | uniq -c | awk '{ printf "%s%s %s", (NR > 1 ? ", " : ""), $1, $2 }') of ${#RUNS[@]} runs"
+  exit 0
+fi
+
 ENDPOINT=$(endpoint)
 log "$NAME ($PLAN), model $MODEL_NAME, endpoint $ENDPOINT, ${#RUNS[@]} runs${SUITE:+ (set $SET${NAMED[*]:+, named jobs only})}, reset $RESET"
 log "results: $GCS/<job>/; logs: $OUT"
@@ -228,6 +251,7 @@ bad=0
 for r in "${RUNS[@]}"; do
   IFS=$'\t' read -r j tpl rep cold vars <<<"$r"
   [[ ! -f $OUT/$j.r$rep.done ]] || { log "$j (run $rep): already done on $RUN_DATE, skipped"; continue; }
+  printf '%s\tr%s\t%s\t%s\n' "$j" "$rep" "$$" "$(date +%FT%T)" > "$OUT/running"     # for --status; left behind if the script dies
   if [[ -z $FRESH && $RESET != none && ( $cold == 1 || $RESET == always ) ]]; then reset; fi
   ENDPOINT=$(endpoint)                    # the Gateway keeps its address, but read it again to be sure
   render "$j" "$tpl" "$rep" "$vars"
@@ -238,6 +262,7 @@ for r in "${RUNS[@]}"; do
   record "$OUT/$j.r$rep.yaml" "$OUT/$j.r$rep.log" $([[ -z $SUITE ]] || echo "$OUT/sizing.txt")
   log "$j (run $rep): $st after $((SECONDS - t0))s (log: $OUT/$j.r$rep.log)"
 done
+rm -f "$OUT/running"
 log "finished: $OUT/summary.tsv"
 column -t "$OUT/summary.tsv" >&2
 ((bad == 0)) || die "$bad run(s) did not finish; rerun with BENCH_RUN_DATE=$RUN_DATE to retry only those"

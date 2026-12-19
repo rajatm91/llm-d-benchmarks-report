@@ -350,6 +350,17 @@ grep -q 'num_groups: 128 ' "$D/prefix-hit-50-hbm.r1.yaml" && grep -q 'num_groups
   fail bench "Qwen sizes changed (prefix groups 128 / 4096, shared-prefix groups 256, shape-49152x2048)"
 ! BENCH_BUCKET=b INFERENCE_PERF_IMAGE=x BENCH_CHAT_RATE=75 ./run-benchmarks.sh profiles/pd-gke.yaml selftest ../benchmarks/generic --dry-run >/dev/null 2>&1 ||
   fail bench "P/D profile accepted"
+# --status: a finished run, a failed one, one whose script died, the rest pending
+touch "$D/shape-49152x2048.r1.done"
+printf '2000-01-01T00:00:00\tshape-49152x2048\tr1\tdone\t10s\n2000-01-01T00:01:00\tshape-49152x2048\tr2\tfailed\t20s\n' > "$D/summary.tsv"
+(:) & wait $!                                                         # $! is now the pid of a dead process, as after a killed run
+printf 'shape-49152x2048\tr3\t%s\t2000-01-01T00:02:00\n' "$!" > "$D/running"
+S=$(BENCH_BUCKET=b INFERENCE_PERF_IMAGE=example.test/ip BENCH_RUN_DATE=2000-01-01 BENCH_CHAT_RATE=75 \
+    ./run-benchmarks.sh profiles/qwen3.6-35b-a3b-tiered-g4-384-gke.yaml selftest ../benchmarks/generic --status 2>/dev/null) ||
+  fail bench "run-benchmarks.sh --status failed"
+S=$(tr -s ' ' <<<"$S")
+[[ $S == *"shape-49152x2048 r1 done 10s"* && $S == *"shape-49152x2048 r2 failed 20s"* && $S == *"shape-49152x2048 r3 interrupted - 2000-01-01T00:02:00"* &&
+   $(grep -c ' pending ' <<<"$S") -eq 53 ]] || fail bench "--status: wrong states: $S"
 rm -rf .build/bench/*/selftest; rmdir .build/bench/* .build/bench 2>/dev/null || true
-echo "ok  benchmark sizing and dry run"
+echo "ok  benchmark sizing, dry run and --status"
 echo "all checks passed"
